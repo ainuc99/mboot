@@ -17,7 +17,7 @@ make -C "$GB" -j"$(nproc)"
 
 MODS="normal linux echo test search search_fs_file search_label probe loopback \
 configfile loadenv boot halt part_gpt part_msdos fat exfat ntfs udf ext2 iso9660 \
-gzio regexp cat sleep reboot serial terminal gfxterm gfxmenu font png jpeg \
+gzio regexp cat read sleep reboot serial terminal gfxterm gfxmenu font png jpeg \
 all_video efi_gop efi_uga"
 # shellcheck disable=SC2086
 "$GB/grub-mkimage" -d "$GB/grub-core" -O x86_64-efi -p /grub \

@@ -8,6 +8,7 @@ BUILD="$ROOT/build"
 PARTUUID=${1:?data partition PARTUUID}
 VDISK=${2:?ISO filename}
 OUT=${3:-$BUILD/MBT.HPR}
+DEBUG=${4:-0}
 ESP_MB=${ESP_MB:-96}
 HPR_MB=${HPR_MB:-160}
 
@@ -25,6 +26,9 @@ mcopy -i "$ESP" "$ROOT/hpr/mboot-initrd/mboot/version" ::/mboot/version
 VD=$(mktemp)
 printf 'vdir=""\nvdisk="%s"\nvpartuuid="%s"\nvostype="linux"\n' \
   "$VDISK" "$PARTUUID" > "$VD"
+if [ "$DEBUG" = "1" ]; then
+  printf 'mboot_debug=1\n' >> "$VD"
+fi
 mcopy -i "$ESP" "$VD" ::/grub/vd.cfg
 rm -f "$VD"
 

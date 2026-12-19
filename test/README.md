@@ -1,4 +1,4 @@
-# mboot 测试环境与 M1 结果（2026-12-19）
+# mboot 测试环境与 M1/M2 结果（2026-12-19）
 
 ## 环境
 
@@ -8,8 +8,13 @@
   - `archlinux-2026.11.01-x86_64.iso`（archiso，仅提供 `boot/grub/loopback.cfg`）
 - QEMU `qemu-system-x86_64`（KVM 可用）；OVMF 用系统 `/usr/share/OVMF/`。
 - 单盘 e2e 载体（`test/run-e2e.sh`）：GPT 测试盘 = p1 ESP（`mboot.efi` + grub + 载荷）
-  + p2 数据分区（放 ISO）；数据分区可选 FAT32（默认）或 ext4（`^64bit,^metadata_csum`,
-  `-m 0`）。OVMF 直接引导 p1 的 `EFI/BOOT/BOOTX64.EFI`。
+  + p2 数据分区（放 ISO）；数据分区可选 FAT32（默认）、ext4（`^64bit,^metadata_csum`,
+  `-m 0`）或 exFAT。OVMF 直接引导 p1 的 `EFI/BOOT/BOOTX64.EFI`。
+- 脚本环境变量：
+  - `MBOOT_DEBUG=1|0`（默认 1）——是否在 `vd.cfg` 写 `mboot_debug=1`；
+  - `E2E_TIMEOUT`（默认 240，矩阵 300）；
+  - `EXPECT=pass|E##`——失败用例断言 `fail code=E##`，其余断言 `evt=rdinit_done`。
+- 失败用例：`test/run-fail.sh e02|e04`（默认 e02）。
 
 ## M1 端到端结果
 
@@ -21,7 +26,46 @@
 
 详细版本/哈希见 `ISO-MATRIX.md`。
 
-## M1 实测要点（踩坑记录）
+## M2 收口结果
+
+### 调试参数改为显式开关
+
+- `grub.cfg` 默认 `set mboot_debug=0`；`vd.cfg`（或命令行）可写 `mboot_debug=1`
+  打开。`tools/mkhpr.sh` 第 4 个参数为 1 时写入该行，`test/run-e2e.sh` 由
+  `MBOOT_DEBUG`（默认 1）透传。
+- `grub-core/loader/mboot.h` 的 `mboot_debug_on()` 只认 `1`/`yes`/`true`；
+  打开时追加 `mboot.debug=1` + `console=ttyS0,115200`，关闭时两者都不追加。
+
+### 失败用例（`test/run-fail.sh [e02|e04]`）
+
+| 用例 | 构造 | 断言 | 结果 |
+|------|------|------|------|
+| E02 | 空数据分区 + `vdisk="missing.iso"`（GRUB 层） | `fail code=E02`、`press Enter to reboot`、无 `Unknown command`、超时前未退出（未自动重启） | **pass** |
+| E04 | Ubuntu ISO 放 exFAT 分区（包装器层，initrd 无 exfat 模块） | `fail code=E04`（`mount exfat on /dev/sda2 failed`） | **pass** |
+
+- 两级失败入口都按 R3 停住等待回车，读不到输入就一直等，**不自动重启、不循环**：
+  - GRUB 层 `mboot_fail`（`read -s` + `reboot`；依赖 mkimage 的 `read` 模块）；
+  - 包装器 `mboot_fail`（`read < /dev/console` 阻塞等待 + `reboot -f`）。
+- E02 用 `-no-reboot` 运行：若脚本自动重启，QEMU 会提前退出；实测被 `timeout` 杀掉
+  （rc=124），证明停在等待状态。
+- E04 走 `mboot_mount_source` 的挂载失败路径：blkid 识别出 `exfat`，但包装器内
+  `modprobe/insmod exfat` 均失败 → 报 E04 并停住。GRUB 侧（mboot.efi 内置 exfat）
+  能正常读取该分区，两者模块集独立。
+- `mboot_scan_by_file` 对“能识别类型但加载不了模块”的分区也会记下类型，扫描结束仍
+  未命中时统一报 `E04 fs module missing: <type>`（避免退化成误导性的 E12）。
+
+### 回归矩阵（`test/run-matrix.sh`）
+
+| 族 | 数据分区 | 断言 | 结果 |
+|----|----------|------|------|
+| dracut（Fedora 45） | FAT32 | `evt=rdinit_done` + `localhost-live login:` | **PASS** |
+| archiso（Arch 2026.11.01） | FAT32 | `evt=rdinit_done` + `archiso login:` | **PASS** |
+| casper（Ubuntu 26.04.1） | ext4 | `evt=rdinit_done` + `ubuntu login:` | **PASS** |
+
+日志留存：`build/serial-<name>.log`、`build/e2e-<name>.out`；失败用例另有
+`build/serial-e02.log`、`build/serial-e04.log`。
+
+## 实测要点（踩坑记录）
 
 - **cpio 必须含目录条目**：用 `find . -type f` 打包时缺少 `./mboot/`，内核解包后
   `/mboot` 不存在，`rdinit=/mboot/init` 检查失败（`check access ... -2`）。
@@ -33,9 +77,11 @@
   `iso_path`）。
 - **Fedora 的 grub.cfg 用了 `==`**：GRUB 2.12 报 syntax error（菜单仍可执行），
   不影响启动；记录为兼容性观察项。
-- `mboot.debug=1` 当前默认开启（附加 `console=ttyS0` 与 `mboot.debug=1`），发版前关闭。
+- **数据分区 FS 与 initrd 模块集相互独立**：GRUB 能读 exFAT 不代表发行版 initrd 能读；
+  放 ISO 的分区类型要按目标族选择（Ubuntu 26.04 initrd 无 exfat）。
 
 ## 待办
 
-- M2：清理调试参数、增加失败呈现用例、补齐 `test/ISO-MATRIX.md` 回归
 - M4：Windows wimboot 路径
+- 路径含空格/引号（E08）与 Windows 组件缺失（E11）的失败用例
+- 真实固件（BootUI 选 ISO → vd.cfg）联调

@@ -165,10 +165,20 @@ windows_boot():                    # 调用前：ctx.mode=windows，root=${vroot
 
 ### 3.7 grub 期失败
 
-- 统一入口 `mboot_fail(code, detail)`：串口/控制台输出 `mboot: fail code=... detail=...`，
-  显示双语提示，**停住等待回车**；回车后 `reboot`（R3）。
+- 统一入口 `mboot_fail(code, detail)`（grub 脚本函数）：串口/控制台输出
+  `mboot: fail code=... detail=...`，**停住等待回车**（`read -s`），回车后 `reboot`
+  （R3）。此阶段不保证有 CJK 字体，提示用英文，保证可读。
 - grub 期错误码：`E01` 配置缺失/无效、`E02` ISO 未定位、`E08` 路径含空格、
   `E10` 无可执行配置、`E11` Windows 组件缺失。
+
+```
+mboot_fail(code, detail):
+  echo "mboot: fail code=${code} detail=${detail}"
+  echo "mboot: boot failed (${code}): ${detail}"
+  echo "mboot: press Enter to reboot"
+  read -s _key
+  reboot
+```
 
 ## 4. 命令层改造详细设计
 
@@ -202,6 +212,8 @@ windows_boot():                    # 调用前：ctx.mode=windows，root=${vroot
   保留原值原序。
 - **`---` 位置**：若参数串含 ` ---`，新参数插在 `---` 之前（`---` 后属 init 参数区）。
 - `linuxefi` 与 `linux` 共用同一处理器（命令别名注册到同一实现）。
+- **调试开关**：`mboot_debug` 默认 `0`；仅当 `vd.cfg`（或命令行）显式 `mboot_debug=1`
+  时才追加 `mboot.debug=1` 与 `console=ttyS0,115200`，发版默认不带串口调试参数。
 - **仅 `mode=linux` 生效**；Windows 的 wimboot 链路（`mode=windows`）不追加。
 
 ```
@@ -409,8 +421,8 @@ mboot_main():
 ### 5.5 失败路径（R3）
 
 - 所有失败走 `mboot_fail(code, detail)`：串口/控制台 `mboot: fail ...`，
-  中英提示，**停住等按键**，按键后强制重启。
-- 事件码见 §10；不自动重试、不降级、不跳过。
+  中英提示，**停住等待回车**（读不到输入就一直等），回车后强制重启。
+- 事件码见 §10；不自动重试、不降级、不跳过、不自动重启。
 
 ### 5.6 时序与顺序约束
 
@@ -522,6 +534,7 @@ mboot_main():
 | 7 | Windows 组件路径迁移后的 wimboot 行为 | Win10/11 QEMU |
 | 8 | `test/ISO-MATRIX.md` 建立与版本固定 | 首轮回归前 |
 | 9 | M1 端到端（Fedora/Arch/Ubuntu）已通过；结果与固定版本见 `test/ISO-MATRIX.md` | 已完成（2026-12-19） |
+| 10 | M2 收口：调试开关显式化、E02/E04 失败用例、三族回归矩阵 | 已完成（2026-12-19，见 `test/README.md`） |
 
 ## 附录 A：参数键汇总
 

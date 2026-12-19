@@ -31,11 +31,10 @@ mboot_fail() {
   _code="$1"; _detail="$2"
   mboot_log "fail code=$_code detail=$_detail"
   echo "mboot: boot failed ($_code) $_detail" > /dev/console 2>/dev/null
-  echo "mboot: 启动失败（$_code），按任意键重启" > /dev/console 2>/dev/null
-  _n=0
-  while [ "$_n" -lt 3 ]; do
+  echo "mboot: 启动失败（$_code）$_detail，按回车重启" > /dev/console 2>/dev/null
+  while :; do
     read -r _ < /dev/console && break
-    _n=$((_n + 1)); sleep 1
+    sleep 1
   done
   reboot -f 2>/dev/null || systemctl reboot -f 2>/dev/null || echo b > /proc/sysrq-trigger
   while :; do sleep 60; done
@@ -94,13 +93,23 @@ mboot_wait_device() {
 }
 
 mboot_scan_by_file() {
-  _path="$1"
+  _path="$1"; _missing=""
   for _d in /sys/class/block/*; do
     _n=${_d##*/}
     case "$_n" in loop*|ram*|fd*|sr*) continue ;; esac
     [ -b "/dev/$_n" ] || continue
     _type=$(blkid -o value -s TYPE "/dev/$_n" 2>/dev/null)
-    for _t in ${_type:-ext4 vfat exfat ntfs3 ntfs}; do
+    if [ -n "$_type" ]; then
+      _types=$(mboot_fs_types "$_type")
+      _ok=0
+      for _t in $_types; do
+        mboot_ensure_fs "$_t" >/dev/null 2>&1 && { _ok=1; break; }
+      done
+      [ "$_ok" = 1 ] || { _missing="$_type"; continue; }
+    else
+      _types="ext4 vfat exfat ntfs3 ntfs"
+    fi
+    for _t in $_types; do
       mboot_ensure_fs "$_t" >/dev/null 2>&1 || continue
       mount -t "$_t" -o ro "/dev/$_n" "$MBOOT_PROBE" 2>/dev/null || continue
       if [ -f "$MBOOT_PROBE$_path" ]; then
@@ -111,6 +120,7 @@ mboot_scan_by_file() {
       umount "$MBOOT_PROBE" 2>/dev/null
     done
   done
+  [ -n "$_missing" ] && mboot_fail E04 "fs module missing: $_missing"
   return 0
 }
 

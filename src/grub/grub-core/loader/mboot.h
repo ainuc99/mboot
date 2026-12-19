@@ -21,6 +21,15 @@ mboot_mode_is_linux (void)
 }
 
 static int
+mboot_debug_on (void)
+{
+  const char *d = grub_env_get ("mboot_debug");
+  return d && (grub_strcmp (d, "1") == 0
+	       || grub_strcmp (d, "yes") == 0
+	       || grub_strcmp (d, "true") == 0);
+}
+
+static int
 mboot_arg_has_prefix (int argc, char *argv[], const char *prefix)
 {
   int i;
@@ -79,10 +88,10 @@ mboot_augment_linux_argv (int *argc_in, char ***argv_in)
     add[nadd++] = grub_xasprintf ("mboot.family=%s", family);
   if (!mboot_arg_has_prefix (argc, argv, "mboot.ver="))
     add[nadd++] = grub_xasprintf ("mboot.ver=%s", ver && *ver ? ver : "1");
-  if (grub_env_get ("mboot_debug")
+  if (mboot_debug_on ()
       && !mboot_arg_has_prefix (argc, argv, "mboot.debug="))
     add[nadd++] = grub_strdup ("mboot.debug=1");
-  if (grub_env_get ("mboot_debug")
+  if (mboot_debug_on ()
       && !mboot_arg_has_prefix (argc, argv, "console=ttyS0"))
     add[nadd++] = grub_strdup ("console=ttyS0,115200");
 
