@@ -39,8 +39,9 @@
 
 ### initrd 阶段：脚本检测 + 按需注入块设备映射模块（loop / dm），把 ISO 挂成虚拟光驱
 
-- 定制 initrd（检测脚本与各 init 体系挂点）预置在 helper 镜像（HPR）内，引导时由 GRUB
-  动态加载，经 `initrd` 参数叠加在 ISO 自身 initrd 之后（cpio 串联，后入的同名文件覆盖先入者）。
+- 定制 initrd（`/mboot/init` 包装器 + 检测脚本）预置在 helper 镜像（HPR）内，引导时由
+  GRUB 动态加载，经 `initrd` 参数**前置**在 ISO 自身 initrd 之前（cpio 串联；未压缩
+  cpio 在前、压缩流在后，三族实测通过）。
 - 注入靠「运行时脚本判断」实现，不随附预编译模块库——live ISO 的 initrd 本来就为
   CD/live 启动而建，`loop.ko`、`dm-*` 以及目标分区的文件系统模块（`vfat` / `exfat` /
   `ntfs3` 等）通常已在 ISO 内（initrd 模块树或同源模块树），脚本按下列层级检测、只补缺：
@@ -105,9 +106,9 @@ mboot 要的是用块设备映射注入（loop / dm 组合）做归一化，摆�
 
 - 模块来源已定方向「运行时脚本分层检测 + 优先取 ISO 同源模块」；剩余难点是第 3 档
   （GRUB 期自提 squashfs 内模块）的压缩格式兼容，以及第 4 档（都不可达）的失败呈现方式。
-- 检测脚本的挂载点归一化：脚本需要进入各 init 体系的执行链（initramfs-tools `/scripts`、
-  dracut hooks、mkinitcpio `/hooks` 挂点各不相同），这是「统一虚拟光驱呈现」之外
-  仍然存在的体系差异，待验证。
+- 注入入口已由三体系钩子改为 `rdinit=/mboot/init` 包装器（S3 实测：Ubuntu 只跑
+  `ORDER`、Arch 只跑 `$HOOKS`、dracut pre-mount 晚于 initqueue）；剩余风险是 ISO 配置
+  自带 `rdinit=` 时的覆盖行为与慢设备（USB）等待窗口，待验证。
 - 各发行版 initrd 定位启动介质的方式不一，已判定**无法靠「把块设备映射成光驱设备」实现
   完全零差异**：用户空间无法把 loop/dm 块设备变成真正的光驱（`/dev/sr*` 由 SCSI 子系统按
   INQUIRY 类型枚举、`GENHD_FL_CD` 由驱动侧置位），udev 符号链接/`ID_CDROM` 化妆只对

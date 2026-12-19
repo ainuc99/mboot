@@ -1,7 +1,7 @@
 # mboot 详细设计
 
-- 版本：v0.2（2026-12-19）
-- 对应：`docs/ARCHITECTURE.md` v0.3（总体设计）
+- 版本：v0.3（2026-12-19）
+- 对应：`docs/ARCHITECTURE.md` v0.4（总体设计）
 - 范围：按总体设计各段展开——helper 布局、引导期总控、命令层改造、注入载荷、
   Windows 路径、集成、构建、验收、事件码与验证清单
 
@@ -25,6 +25,8 @@
   grub 期检测到即失败（E08）。
 - 所有对用户分区的访问只读；不修改 ISO、不修改 ISO 原 initrd。
 - initrd 叠加顺序：未压缩 cpio（载荷）**前置**，ISO 原 initrd 在后（"cpio + 压缩流"）。
+- 注入入口：`rdinit=/mboot/init`（包装器，先于发行版 init；完成后 `exec /init`）。
+  不向任何发行版钩子目录/列表投文件（S3 实测否决，见 §5.2）。
 
 ## 2. helper 镜像与文件布局
 
@@ -175,6 +177,7 @@ windows_boot():                    # 调用前：ctx.mode=windows，root=${vroot
 
 | 键 | 值 | 条件 |
 |----|----|------|
+| `rdinit=` | `/mboot/init` | 总是（`mode=linux`；若原参数已含 `rdinit=` 则不重复，覆盖行为待实测） |
 | `mboot.iso=` | `"${vfile}"` | 总是 |
 | `mboot.fs_uuid=` | `"${fs_uuid}"` | 非空时（`probe --fs-uuid`，非 `vpartuuid`） |
 | `mboot.family=` | `casper/dracut/archiso/unknown` | 总是 |
@@ -255,30 +258,33 @@ initrd_prepend(files):
 
 | 路径（载荷内） | 作用 |
 |----------------|------|
+| `/mboot/init` | **唯一入口**：内核以 `rdinit=/mboot/init` 运行；设备准备后 `exec /init` |
 | `/mboot/common.sh` | 公共函数库（仅定义函数，无副作用；POSIX sh） |
-| `/scripts/init-premount/00-mboot` | initramfs-tools 入口（独立执行） |
-| `/usr/lib/dracut/hooks/pre-mount/00-mboot.sh`、`/lib/dracut/hooks/pre-mount/00-mboot.sh` | dracut 入口（双投放，兼容不同 dracut 版本；被 source） |
-| `/hooks/00-mboot` | mkinitcpio/archiso 入口（run_*hook 函数） |
 | `/mboot/version` | `payload=0.1`（协议版本） |
 
 - 全部为文本脚本，打包为 newc cpio；固定 mtime/uid/gid 保证可复现。
 - 只依赖 busybox + util-linux 最小集（`blkid`、`losetup`、`mount`、`insmod/modprobe`）；
   缺命令时按 E03/E04 失败，不静默。
 
-### 5.2 三体系挂点与执行模式
+### 5.2 唯一入口与“为什么不用钩子”
 
-| 体系 | 文件 | 执行模式 | 编写约束 |
-|------|------|----------|----------|
-| initramfs-tools | `/scripts/init-premount/00-mboot` | 独立执行 | 可 `exit`；失败走 `mboot_fail` |
-| dracut | `/usr/lib/dracut/hooks/pre-mount/00-mboot.sh` 与 `/lib/dracut/hooks/pre-mount/00-mboot.sh` | 被 source | 不得 `exit`；用 `return`；幂等（`mboot_done` 标记） |
-| mkinitcpio/archiso | `/hooks/00-mboot` | 被 source | 只定义 `run_hook`（主逻辑）与 `run_earlyhook`（空实现）；udev 已就绪，`00-` 前缀保证早于 `archiso` |
+S3 实测（2026-12-19，三族 ISO 解包核对）：
 
-> 挂点阶段/函数名以各发行版实际 initrd 为准（ARCHITECTURE §9-2）；三入口均先
-> `. /mboot/common.sh`（若已被 source 则跳过）。
+| 体系 | 事实 |
+|------|------|
+| initramfs-tools（Ubuntu/casper） | `run_scripts` 只 `. ORDER` 列表；新增 `/scripts/init-premount/00-mboot` 不会执行 |
+| dracut（Fedora 111） | hookdir=`/var/lib/dracut/hooks`；`pre-mount` 服务在 `initqueue` **之后**，dmsquash 由 initqueue 触发（太晚） |
+| mkinitcpio/archiso（Arch） | `/init` 只执行 `/config` 的 `$HOOKS` 列表；投 `/hooks/00-mboot` 不会执行 |
+
+因此**按目录/列表投挂点全部不可行**。统一方案：`linux` 命令追加
+`rdinit=/mboot/init`。包装器先于发行版 init 运行，设备准备完成后 `exec /init`，
+三族 init 原样继续（已实测：casper/systemd/archiso）。
 
 ### 5.3 公共库（`common.sh`）
 
-约定：所有函数成功返回 0，失败调用 `mboot_fail`（不返回）；`mboot_done` 防重入。
+约定：所有函数成功返回 0，失败调用 `mboot_fail`（不返回）。包装器只在
+`rdinit=/mboot/init` 时运行一次，无需防重入；`mboot_bootstrap` 先挂 devtmpfs/proc/sys
+并设置最小 PATH；`exec /init` 前不修改任何发行版文件。
 
 ```
 log(msg):        echo "mboot: ${msg}" > /dev/kmsg 2>/dev/null || true
@@ -295,6 +301,16 @@ mboot_fail(code, detail):
     reboot -f 2>/dev/null || systemctl reboot -f 2>/dev/null || echo b > /proc/sysrq-trigger
 ```
 
+**启动引导（rdinit 阶段）**
+
+```
+mboot_bootstrap():
+    mount -t devtmpfs devtmpfs /dev 2>/dev/null
+    mount -t sysfs sysfs /sys 2>/dev/null
+    mount -t proc proc /proc 2>/dev/null
+    export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+```
+
 **档位检测与 loop 准备（运行期，R5）**
 
 ```
@@ -309,6 +325,16 @@ ensure_loop():
 **分区与文件系统**
 
 ```
+wait_for_device(uuid, isopath):
+    i=0
+    while [ $i -lt 20 ]; do
+        if [ -n "$uuid" ]; then
+            d=$(blkid -U "$uuid" 2>/dev/null); [ -n "$d" ] && return "$d"
+        fi
+        sleep 0.5; i=$((i+1))
+    done
+    return ""                                # 交给 locate_partition 做文件扫描兜底
+
 locate_partition(uuid, isopath):
     if [ -n "$uuid" ]; then
         dev=$(blkid -U "$uuid" 2>/dev/null)      # 优先 FS UUID（blkid 不认 PARTUUID）
@@ -322,7 +348,7 @@ locate_partition(uuid, isopath):
     done
     mboot_fail(E12, "partition uuid=${uuid} not found")
 
-mount_source(dev, mnt="/run/mboot"):
+mount_source(dev, mnt="/tmp/mboot-src"):
     type=$(blkid -o value -s TYPE "$dev")
     mkdir -p "$mnt"
     for t in fs_types_for(type):                 # ntfs→ntfs3,ntfs；其余同名
@@ -349,39 +375,32 @@ attach_iso(mnt, isopath):
 `mboot.ver`），**不追加/修改内核参数**（参数由 grub 期完成；卷标在运行期用
 `blkid -s LABEL -o value /dev/loop7` 获取，仅 v1.x 别名使用）。
 
-### 5.4 三入口伪代码
+### 5.4 唯一入口伪代码
 
 ```
-# initramfs-tools（独立执行）
+# /mboot/init（内核以 rdinit=/mboot/init 执行）
 #!/bin/sh
 . /mboot/common.sh
+mboot_bootstrap
 mboot_main
-
-# dracut（被 source，不得 exit）
-. /mboot/common.sh
-[ -n "$mboot_done" ] || { mboot_main && mboot_done=1; } || true
-
-# mkinitcpio/archiso（被 source；udev 已就绪后执行）
-. /mboot/common.sh
-run_hook() { [ -n "$mboot_done" ] || { mboot_main && mboot_done=1; }; return 0; }
-run_earlyhook() { :; }
+exec /init
 ```
 
 ```
 mboot_main():
-    [ -n "$mboot_done" ] && return 0
     ctx.iso=$(cmdline_get mboot.iso)
-    [ -z "$ctx.iso" ] && return 0              # 非 mboot 场景，静默跳过
+    [ -z "$ctx.iso" ] && return 0              # 非 mboot 场景，原样交还
     ctx.fs_uuid=$(cmdline_get mboot.fs_uuid)
     ctx.family=$(cmdline_get mboot.family)
-    log("evt=hook_start family=${ctx.family}")
+    log("evt=rdinit_start family=${ctx.family}")
     ensure_loop
-    dev=$(locate_partition "${ctx.fs_uuid}" "${ctx.iso}")
-    mount_source "${dev}"
-    attach_iso /run/mboot "${ctx.iso}"
+    dev=$(wait_for_device "${ctx.fs_uuid}" "${ctx.iso}")
+    [ -z "$dev" ] && dev=$(locate_partition "${ctx.fs_uuid}" "${ctx.iso}")
+    mount_source "${dev}" /tmp/mboot-src
+    attach_iso /tmp/mboot-src "${ctx.iso}"
+    umount /tmp/mboot-src                        # loop 持有 inode，源分区可卸载
     # v1.x：在此建立 /dev/disk/by-label|by-uuid 别名（机制 A）
-    mboot_done=1
-    log("evt=hook_done")
+    log("evt=rdinit_done")
 ```
 
 ### 5.5 失败路径（R3）
@@ -392,11 +411,9 @@ mboot_main():
 
 ### 5.6 时序与顺序约束
 
-- 必须早于族流程的介质解析：
-  - initramfs-tools：`init-premount` 的 `00-` 前缀；
-  - dracut：`pre-mount` 的 `00-` 前缀（早于 `dmsquash-live-root` 的 mount 阶段）；
-  - mkinitcpio：`run_hook`（udev 就绪后；`00-` 排序早于 `archiso` 的同阶段 hook）。
-- 不修改 udev 状态、不触发设备重扫；只做只读挂载 + 只读 losetup。
+- 包装器由内核以 `rdinit` 启动，先于发行版 init 的任何钩子；三族时序差异不再存在。
+- 只做只读挂载 + 只读 losetup；完成后 `exec /init`，不修改发行版 init 文件。
+- 设备等待有界（`wait_for_device` 20×0.5s）；失败按 R3 停住。
 
 ### 5.7 v1.x 预留
 
@@ -425,16 +442,19 @@ mboot_main():
 
 ```
 1) grub fork 构建（x86_64-efi）
-   ./configure --target=x86_64-efi --with-platform=efi
-   make -j
+   ./configure --target=x86_64 --with-platform=efi --disable-werror --disable-nls \
+       --disable-device-mapper --disable-libzfs --disable-sdl --disable-grub-emu-usb
+   touch grub-core/extra_deps.lst      # 2.12 tarball 缺失（已实测）
+   make -j"$(nproc)"
 2) mkimage 产出 mboot.efi
-   grub-mkimage -O x86_64-efi -p /grub -c hpr/grub/embedded.cfg -o build/mboot.efi <模块列表>
+   grub-mkimage -d build/grub/grub-core -O x86_64-efi -p /grub \
+       -c hpr/grub/embedded.cfg -o build/mboot.efi <模块列表>
    模块列表：normal linux echo test search search_fs_file search_label probe loopback
-             configfile loadenv boot chainloader halt part_gpt part_msdos
+             configfile loadenv boot halt part_gpt part_msdos
              fat exfat ntfs udf ext2 regexp cat sleep reboot
              serial terminal gfxterm gfxmenu font png jpeg all_video efi_gop efi_uga
-   # 说明：newc: 是 linux loader 的语法，不是独立模块；save_env 由 loadenv 提供。
-   # 模块名以基线 grub 2.12 的 grub-mkimage 校验为准（构建时逐个校验存在性）。
+   # 说明：newc: 是 linux loader 的语法；chainloader 为内核内置（无 .mod）；
+   # save_env 由 loadenv 提供；模块名以 grub 2.12 构建产物校验（已实测通过）。
 3) 载荷打包
    (cd hpr/mboot-initrd && find . | LC_ALL=C sort | cpio -o -H newc --reproducible) \
        > build/initrd.cpio
@@ -458,7 +478,7 @@ mboot_main():
 
 - 族 × 放置文件系统（FAT32 必测；exFAT/NTFS 各测"模块在/缺"两种）×
   菜单入口（各入口逐一启动）× 档位（1~2 必测；4 验证报错；3 不在首版）。
-- 判定：串口出现 `mboot: evt=hook_done`、内核启动、族日志出现 live 介质挂载成功；
+- 判定：串口出现 `mboot: evt=rdinit_done`、内核启动、族日志出现 live 介质挂载成功；
   数值化断言见 §10。
 - initrd 顺序：zstd/gzip 压缩 initrd 各族验证「载荷前置 + 原 initrd 后置」可被内核解包；
 - 失败用例：ISO 不存在、缺 FS 模块、`linux16` 入口、Windows 组件缺失——均须
@@ -473,7 +493,7 @@ mboot_main():
 | `evt=family` | `family=<f>` | 族识别完成 |
 | `evt=cfg_selected` | `cfg=<path> mode=<grub|loopback>` | 执行配置前 |
 | `evt=append` | `family=<f> keys=<list>` | linux 参数追加 |
-| `evt=hook_start` / `evt=hook_done` | `family=<f>` | 载荷入口 |
+| `evt=rdinit_start` / `evt=rdinit_done` | `family=<f>` | 包装器入口/完成 |
 | `evt=loop` | `tier=<1|2>` | loop 就绪 |
 | `evt=fs` | `type=<fstype>` | 源分区挂载成功 |
 | `evt=loop_ready` | `dev=/dev/loop7` | ISO 设备化成功 |
@@ -488,11 +508,11 @@ mboot_main():
 
 | # | 事项 | 验证方式 |
 |---|------|----------|
-| 1 | dracut/archiso 参数"最后一次生效"语义与固定 loop7 可行性 | 三族 QEMU 用例 |
+| 1 | dracut/archiso 参数 last-wins 与固定 loop7 | **已实测**：dracut/arch getarg last-wins；Ubuntu `/dev/loop0..7` 存在 |
 | 1a | 载荷前置顺序 × 压缩 initrd（zstd/gzip）内核解包兼容 | 构造用例 + 三族实测 |
 | 1b | `fs_uuid` 为空分区按文件扫描兜底 | 构造用例 |
-| 2 | 三体系挂点路径/阶段/执行模式（source vs exec） | 逐族 initrd 解包核对 + 实测 |
-| 3 | loop 索引可用性（`CONFIG_BLK_DEV_LOOP_MIN_COUNT`） | 逐族内核配置核对 |
+| 2 | `rdinit` 覆盖行为（ISO 配置自带 `rdinit=` 时）与设备等待窗口 | 三族 QEMU 用例 |
+| 3 | loop 索引可用性（Fedora/Arch 实机确认 loop0..7） | 三族 QEMU 用例（Ubuntu 已实测） |
 | 4 | 挂载时 udev 未就绪（by-uuid 不存在）的 blkid 回退 | 早阶段用例 |
 | 5 | 路径含空格/引号的固件侧约束 | 构造用例 |
 | 6 | 例外表（loopback.cfg）触发条件 | 逐族菜单入口实测 |
@@ -501,12 +521,24 @@ mboot_main():
 
 ## 附录 A：参数键汇总
 
-`mboot.iso`、`mboot.fs_uuid`、`mboot.family`、`mboot.ver`、`mboot.debug`；
-族参数：`iso-scan/filename`（casper）、`root=live:`（dracut）、`archisodevice`（archiso）。
-规则：仅 `mode=linux`；插在 `---` 之前；同名不重复；载荷为**前置**未压缩 cpio。
+`rdinit=/mboot/init`（固定）、`mboot.iso`、`mboot.fs_uuid`、`mboot.family`、`mboot.ver`、
+`mboot.debug`；族参数：`iso-scan/filename`（casper）、`root=live:`（dracut）、
+`archisodevice`（archiso）。规则：仅 `mode=linux`；插在 `---` 之前；同名不重复；
+载荷为**前置**未压缩 cpio；入口为 `rdinit` 包装器（S3 结论）。
 
 ## 附录 B：v1.x 模块接口预留
 
 - `mboot_cpio`：`mboot_cpio_has <cpio> <path>` → `$?`（0 命中）；支持 newc 及 gzip/xz/zstd 包装。
 - `mboot_squashfs_zstd`：只读打开 squashfs（含 zstd），供 `newc:` 自提 `.ko`。
 - 机制 A：`mboot_alias <dev> <label> <uuid>`（载荷内函数，v1.x 启用）。
+
+## 附录 C：S1~S4 实测记录（2026-12-19）
+
+| 项 | 结论 | 证据 |
+|----|------|------|
+| S1 载荷前置 | 通过 | Ubuntu（cpio×3 + zstd 段）、Fedora（微码 cpio + zstd）、Arch（early cpio + xz）前置后均进入发行版 init；尾部追加报 `Initramfs unpacking failed` |
+| S2 getarg | 通过 | dracut `getarg root` 返回最后一个 `live:/dev/loop7`；Arch `getarg` 为 `grep ... | tail -1` |
+| S2 loop7 | 通过 | Ubuntu 运行时 `modprobe loop` 成功、`/dev/loop0..7`；Fedora/Arch 含 loop.ko.xz/.zst |
+| S3 钩子 | 否决 | Ubuntu 只跑 `ORDER`；Arch 只跑 `/config` 的 `$HOOKS`；dracut `pre-mount` 晚于 `initqueue`（dmsquash 在此） |
+| S3 替代 | 通过 | `rdinit=/mboot/init` 包装器在三族均让 casper/systemd/archiso 正常继续 |
+| S4 构建 | 通过 | grub 2.12 out-of-tree 构建成功；`grub-mkimage -d build/grub/grub-core` 产出 960KB PE32+ EFI |

@@ -1,8 +1,8 @@
 # mboot 架构设计
 
-- 版本：v0.3（2026-12-19）
-- 状态：初稿（基于 [README](../README.md) 的需求定案、Q1~Q9 方向性决议、R1~R8 复核决议
-  与 A1~C7 设计复核修订）
+- 版本：v0.4（2026-12-19）
+- 状态：初稿（基于 README 定案、Q1~Q9 方向性决议、R1~R8 复核决议、A1~C7 设计复核修订
+  与 S1~S4 实测结论；注入入口已确定为 `rdinit=/mboot/init` 包装器）
 - 范围：本文描述 mboot 的系统结构、引导流程、定制 grub2 改造面、注入载荷、集成契约与验收口径
 
 ## 1. 范围与目标
@@ -12,7 +12,8 @@
 1. **Windows ISO 启动**：从云固件菜单启动 Windows 安装 ISO，进入安装流程（wimboot 路径）。
 2. **Linux ISO 启动**：启动 Linux Live ISO，进入发行版 LiveCD 体验（loop/dm 注入路径）。
 3. **归一化启动**：initrd 运行期零 per-ISO 定制；体系差异收敛在 helper 的命令改造层
-   （`linux` 参数追加 / `initrd` 载荷前置），不依赖 findiso / fromiso 之类非原生补丁机制。
+   （`linux` 参数追加 / `initrd` 载荷前置）与唯一的 `rdinit` 包装器入口，
+   不依赖 findiso / fromiso 之类非原生补丁机制。
 4. **光驱等价体验**：透出 ISO 原生菜单与超时逻辑，ISO 提供的各菜单入口按原生行为执行，
    用户使用上无感差异。
 
@@ -38,6 +39,8 @@
 - **注入物随 helper 交付**：定制 initrd 与 Windows 侧工具（wimboot、mountiso 等）全部
   预置在 helper 镜像内，引导时动态加载，不做 per-ISO 打包。
 - **差异单点收敛**：per-ISO 差异只存在于命令改造层与注入载荷，其余组件与 ISO 无关。
+- **单一注入入口**：载荷以 `rdinit=/mboot/init` 在发行版 init 之前执行，完成后
+  `exec /init`；不向发行版 initramfs 的钩子目录/列表投文件（三族差异全部绕过）。
 - **光驱等价为验收口径**：不是"能启动"，而是"ISO 提供的引导功能都能正常"。
 
 ## 2. 系统上下文
@@ -61,7 +64,7 @@
                                                           ▼
                                           ┌───────────────────────────────────┐
                                           │ Linux 内核 + 合并 initrd           │
-                                          │  载荷挂点：检测 → loop → 族参数兜底 │
+                                          │  rdinit 包装器：loop → exec /init  │
                                           │  发行版原生 live 流程接管           │
                                           └───────────────────────────────────┘
 ```
@@ -75,7 +78,7 @@
 | `/grub/vd.cfg` | 固件动态生成 | 通讯通道（`vdir`/`vdisk`/`vpartuuid`/`vostype`）；不持久化，随内存盘本次启动后销毁 |
 | `/grub/grubenv` | grubenv | 现有 Windows 路径使用 |
 | `/grub/family.cfg` | 构建 | 族识别路径表与 loopback 例外表（§3.4/§3.5） |
-| `/mboot/initrd.cpio` | 注入载荷 | 三体系挂点脚本 + 公共脚本（§5） |
+| `/mboot/initrd.cpio` | 注入载荷 | `/mboot/init`（rdinit 包装器）+ 公共脚本（§5） |
 | `/mboot/version` | 构建 | 载荷协议版本标记 |
 | `/mboot/tools/` | wimboot、mountiso、`Winpeshl.ini` 等 | Windows 路径组件 |
 
@@ -90,7 +93,7 @@
 | 云固件（BootUI） | 按条目加载 helper 到内存盘；写 `vd.cfg`；链式启动。**零改动** |
 | `mboot.efi`（定制 grub2） | 定位 ISO；原生执行 ISO 配置；命令层追加；菜单透出 |
 | grub 自制模块（v1.x） | cpio 检测、squashfs(zstd) 自提（§4.3） |
-| 注入载荷（initrd.cpio） | 运行时检测 loop/dm、设备化、（v1.x）设备别名 |
+| 注入载荷（initrd.cpio） | `rdinit=/mboot/init`：设备准备（loop/FS/losetup）后 `exec /init`；（v1.x）设备别名 |
 | ISO 原生 initrd | 发行版本体流程（挂载 live 根、启动桌面/安装器），不被替换 |
 
 ## 3. 引导流程
@@ -111,15 +114,17 @@
    例外改用 ISO 的 `loopback.cfg`（例外清单登记于 §8）。
 5. ISO 原生菜单与超时逻辑原样呈现（不干预、不强制默认项）。
 6. 用户选择菜单项后：
-   - `linux` / `linuxefi`：保留原参数，**追加** mboot 通用参数块（§4.2）与按需的
-     族兜底参数（§5.4）；若参数串含 `---`，插在 `---` 之前；同名参数去重、幂等；
+   - `linux` / `linuxefi`：保留原参数，**追加** `rdinit=/mboot/init`、mboot 通用参数块
+     （§4.2）与按需的族兜底参数（§5.4）；若参数串含 `---`，插在 `---` 之前；同名参数
+     去重、幂等；
    - `initrd` / `initrdefi`：**前置** helper 注入载荷，原 initrd 文件序列保持在后
      （cpio 串联；"未压缩 cpio 在前、压缩 initrd 在后"是内核可靠支持的顺序，
      x86 微码 `ucode.cpio + initrd.img` 即此用法）。
 7. 内核与合并后的 initrd 启动。
-8. 注入载荷挂点脚本运行：分层检测 loop/dm → 将 ISO 设备化（只读 losetup，
-   `/dev/loop7`）→ （v1.x）建立设备别名 → 退出，交还发行版原生流程（族兜底参数已在
-   步骤 6 由 `linux` 命令追加）。
+8. 内核以 `rdinit=/mboot/init` 运行载荷包装器：挂 devtmpfs/proc/sys → 有界等待设备 →
+   分层检测 loop（modprobe 优先，未压缩 `.ko` 才 insmod）→ 按 `mboot.fs_uuid` 或文件
+   扫描只读挂载源分区 → `losetup -r /dev/loop7` → 卸载源分区 → （v1.x）建立设备别名 →
+   `exec /init` 交还发行版原生流程（族兜底参数已在步骤 6 由 `linux` 命令追加）。
 9. 发行版 live 流程挂载 live 根，进入 LiveCD 体验。
 
 ### 3.2 Windows ISO
@@ -145,7 +150,7 @@
 | Windows 路径组件缺失 | 同上，明确缺件名 |
 
 > 族流程是否消费介质无法由 mboot 主动判定（没有可观测条件），不做自动检测；若出现
-> 无进展，用日志定位到 `evt=hook_done` 之后（由用户观察，不自动降级/重试）。
+> 无进展，用日志定位到 `evt=rdinit_done` 之后（由用户观察，不自动降级/重试）。
 
 原则：**不静默降级**；失败一律**停住显示错误信息、用户按键后重启**（不自动重启、不
 循环）；日志在串口统一 `mboot:` 前缀，供 QEMU 端到端判定。
@@ -165,7 +170,7 @@
 
 | 命令 | 处理 |
 |------|------|
-| `linux` / `linuxefi` | 参数**追加**（`mode=linux` 时）：通用块（`mboot.iso=`、`mboot.fs_uuid=`、`mboot.family=`、`mboot.ver=`、可选 `mboot.debug=1`）+ 按需族兜底参数；若参数串含 `---` 则插在其前；去重幂等、不覆盖原值 |
+| `linux` / `linuxefi` | 参数**追加**（`mode=linux` 时）：`rdinit=/mboot/init` + 通用块（`mboot.iso=`、`mboot.fs_uuid=`、`mboot.family=`、`mboot.ver=`、可选 `mboot.debug=1`）+ 按需族兜底参数；若参数串含 `---` 则插在其前；去重幂等、不覆盖原值 |
 | `initrd` / `initrdefi` | **前置** `/mboot/initrd.cpio`（`mode=linux` 时）：载荷为未压缩 cpio，置于原 initrd 序列之前（"未压缩 cpio + 压缩 initrd"是内核可靠顺序） |
 | `linux16` / `initrd16` | EFI 环境不可用：菜单照常显示；选择时明确报错（不改菜单结构，对应 Q9 透出原则） |
 | `chainloader` | 保持原生语义；依赖 CD/BIOS 的入口可用性按清单验证（§9） |
@@ -200,30 +205,36 @@
   `tools/` 打包，随 `MBT.HPR` 发布。
 - 由改造后的 `initrd` 命令**前置**到 ISO 原 initrd 之前（cpio 串联；载荷为未压缩
   newc、不与 ISO 文件重名，无需覆盖语义）。
-- 组成：三体系挂点脚本（§5.2）+ 公共脚本（检测、设备化、设备别名）+ 版本标记文件。
+- 组成：`/mboot/init`（rdinit 包装器，唯一入口）+ 公共脚本（检测、设备化、设备别名）+
+  版本标记文件。
 - 不携带预编译内核模块（跨内核 ABI 不可复用）。
 
-### 5.2 三体系挂点
+### 5.2 唯一入口：`rdinit=/mboot/init`（S3 实测结论）
 
-| init 体系 | 挂点（initrd 内） | 说明 |
-|-----------|------------------|------|
-| initramfs-tools（Ubuntu/Debian、casper） | `/scripts/init-premount/00-mboot` | 预挂载阶段执行（`00-` 保证早于族流程） |
-| dracut（Fedora 等） | `/usr/lib/dracut/hooks/pre-mount/00-mboot.sh` 与 `/lib/dracut/hooks/pre-mount/00-mboot.sh`（双投放） | pre-mount 阶段执行；被 source，不得 `exit` |
-| mkinitcpio（Arch、archiso） | `/hooks/00-mboot` | 提供 `run_hook`（udev 已就绪；`00-` 排序早于 `archiso` 的 `run_hook`） |
+三族 initramfs 的钩子机制都**不具备可注入性**，因此不向发行版钩子目录/列表投文件：
 
-> 挂点路径与执行阶段以各发行版实际 initrd 为准（§9 待验证项），上表为设计目标。
+| 体系 | 实测事实（2026-12-19，三族 ISO 解包核对） |
+|------|--------------------------------------------|
+| initramfs-tools（Ubuntu/casper） | `run_scripts` 只 `.` 执行 `ORDER` 列表；新增 `/scripts/init-premount/00-mboot` 不会被执行 |
+| dracut（Fedora 111） | hookdir=`/var/lib/dracut/hooks`；`pre-mount` 服务在 `initqueue` **之后**，而 `dmsquash-live-root` 由 initqueue 触发——pre-mount 太晚 |
+| mkinitcpio/archiso（Arch） | `/init` 只执行 `/config` 中 `$HOOKS` 列表（`udev memdisk archiso ...`）；投 `/hooks/00-mboot` 不会被执行 |
+
+替代方案（三族实测通过）：`linux` 命令追加 `rdinit=/mboot/init`，载荷中的包装器在
+发行版 init 之前运行，完成设备准备后 `exec /init`（原 init 正常继续：
+casper/systemd/archiso 均验证）。
 
 ### 5.3 运行时逻辑（伪代码）
 
 ```
-read /proc/cmdline → mboot.*
-检测并准备 loop（内核内置 → initrd 模块树；档 3 自提为 v1.x 增强；不可用 → 档 4 报错停住）
-定位分区与 ISO 文件（有界扫描；优先 mboot.fs_uuid / mboot.iso 路径；fs_uuid 为空则按文件扫描）
-按分区 FS 类型加载 vfat/exfat/ntfs3 等模块（同分层来源；不可用 → 档 4 报错停住）
-losetup --read-only ISO → /dev/loop7
-建立设备别名（v1.x）：/dev/disk/by-label/<运行期 blkid 取到的卷标> → loop7
-              /dev/disk/by-uuid/<ISO 文件系统 UUID> → loop7
-记录摘要日志（mboot:）→ 退出，交还族流程（族兜底参数已由 grub 期 `linux` 命令追加）
+# /mboot/init（rdinit=/mboot/init，PID1）
+mount devtmpfs/proc/sys；设置最小 PATH
+读取 /proc/cmdline → mboot.*；无 mboot.iso → exec /init（非 mboot 场景）
+有界等待目标块设备（≤10s，轮询 /sys/class/block）
+检测并准备 loop（modprobe 优先；未压缩 .ko 才 insmod；不可用 → 档 4 报错停住）
+定位分区与 ISO 文件（优先 mboot.fs_uuid；为空则按文件扫描；有界）
+按分区 FS 类型加载 vfat/exfat/ntfs3 等模块（不可用 → 档 4 报错停住）
+mount 源分区（只读）→ losetup -r /dev/loop7 <iso> → umount 源分区
+建立设备别名（v1.x）→ 记录摘要日志（mboot:）→ exec /init
 ```
 
 ### 5.4 媒介定位：首版走族参数（B），设备别名（A）为增强
@@ -282,7 +293,7 @@ src/grub/                grub2 vendored fork（记录基线版本/commit）
 src/patches/             命令层改造补丁（linux/initrd 追加、命令别名）
 src/modules/             mboot_cpio、mboot_squashfs_zstd
 hpr/grub/                /grub 内容：grub.cfg 入口、grubenv 等
-hpr/mboot-initrd/        注入载荷源目录（三体系挂点 + 公共脚本）
+hpr/mboot-initrd/        注入载荷源目录（rdinit 包装器 + 公共脚本）
 hpr/tools/               wimboot、mountiso、Winpeshl.ini 等模板
 tools/                   构建脚本：grub 构建、mkimage、cpio 打包、HPR 组装
 test/                    QEMU 端到端（每族一例 + Windows）
@@ -328,8 +339,8 @@ test/                    QEMU 端到端（每族一例 + Windows）
 | # | 事项 | 状态 |
 |---|------|------|
 | 1 | 档 3 自提（v1.x 增强）：squashfs 压缩格式支持范围；首版只检测 + 报错 | 延后（首版不做） |
-| 2 | 三体系挂点路径与执行阶段（§5.2 表） | 待实测确认 |
-| 3 | 机制 B 的族参数形态（dracut/archiso 待实测）；机制 A 设备别名（v1.x）适用性；casper loop 排除行为 | B 首版实现；A 待实测 |
+| 2 | `rdinit=/mboot/init` 兼容性（ISO 配置自带 `rdinit=` 时的覆盖行为）与三族回归 | 三族包装器已通过；覆盖行为待实测 |
+| 3 | 机制 B 的族参数形态（dracut/archiso 已实测 last-wins）；机制 A 设备别名（v1.x）适用性；casper loop 排除行为 | B 已实测；A 待实测 |
 | 4 | 非 Linux 菜单入口（`linux16`/`chainloader` 类）等价边界 | 待按 ISO 清单界定 |
 | 5 | ISO 所在文件系统可达性矩阵（FAT32/exFAT/NTFS/ext4 × 各族 initrd × ISO 内核是否携带对应 FS 模块；缺模块按档 4 报错） | 待验证 |
 | 6 | grub2 fork 的安全修复回掏：每次发版前对照 grub 安全公告评估一次，应急 CVE 单独处理；最小增量原则 | 已定节奏 |
@@ -376,9 +387,21 @@ test/                    QEMU 端到端（每族一例 + Windows）
 | A3 | `mboot.part_uuid` → `mboot.fs_uuid`（`probe --fs-uuid`），空 UUID 按文件扫描（§4.2/§5.3/§5.5） |
 | B1 | 增加"只支持内核可见真实存储"范围约束（§1.2/§5.5） |
 | B2 | 参数插在 `---` 之前（§3.1/§4.2） |
-| B3 | mkinitcpio 挂点改用 `run_hook`（§5.2） |
-| B4 | grub 模块清单修正（见 DESIGN §8）：删 `newc`，补 `loadenv`/`boot`/`chainloader`/`halt` 等 |
-| B5 | dracut 钩子双目录投放（§5.2） |
+| B3 | mkinitcpio 挂点改用 `run_hook`（§5.2）；**已被 S3 结论取代：改为 rdinit 包装器** |
+| B4 | grub 模块清单修正（见 DESIGN §8）：删 `newc`，补 `loadenv`/`boot`/`halt` 等；`chainloader` 为内核内置（无 .mod） |
+| B5 | dracut 钩子双目录投放（§5.2）；**已被 S3 结论取代：改为 rdinit 包装器** |
 | B6 | 删除"族流程未消费介质"不可判定失败项（§3.3） |
 | B7 | 首版不发 `mboot.label`（含空格风险），v1.x 运行期 blkid 取（§4.2/§5.3） |
 | C1~C7 | modprobe 优先、ntfs 回退、vfile 规范化、label 可选、fail 防死循环、BIOS-only 限制、图注统一（DESIGN §5.3/§3.2/§3.5/§5.3/§3.6 与本文 §2.1） |
+
+## 附录 D：S1~S4 实测记录（2026-12-19）
+
+| 项 | 结论 | 证据 |
+|----|------|------|
+| S1 载荷前置 | 通过 | Ubuntu（cpio×3 + zstd 段）、Fedora（微码 cpio + zstd）、Arch（early cpio + xz）前置后均进入发行版 init；尾部追加出现 `Initramfs unpacking failed` |
+| S2 getarg | 通过 | dracut `getarg root` 返回最后一个 `live:/dev/loop7`；Arch `getarg` 实现为 `grep ... | tail -1` |
+| S2 loop7 | 通过 | Ubuntu 运行时 `modprobe loop` 成功、`/dev/loop0..7` 存在；Fedora/Arch initrd 含 loop.ko.xz/.zst |
+| S3 钩子 | **否决** | Ubuntu 只跑 `ORDER`；Arch 只跑 `/config` 的 `$HOOKS`；dracut `pre-mount` 晚于 `initqueue`（dmsquash 在此） |
+| S3 替代 | 通过 | `rdinit=/mboot/init` 包装器在三族均打印标记后正常进入 casper/systemd/archiso |
+| S4 构建 | 通过 | grub 2.12 out-of-tree 构建成功；`grub-mkimage -d build/grub/grub-core` 产出 960KB PE32+ EFI |
+| S4 修正 | 已记录 | 2.12 tarball 缺 `grub-core/extra_deps.lst`（touch 空文件）；`chainloader` 内置；`newc` 非模块 |
