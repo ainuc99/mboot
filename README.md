@@ -8,30 +8,49 @@
 - **Windows ISO 启动**：引导 Windows 安装 ISO，进入 Windows 安装流程。
 - **Linux ISO 启动**：引导 Linux ISO 文件，直接进入发行版的 LiveCD 体验模式，不依赖
   ISO 内部自生的 initrd 脚本支持。
+- **光驱等价体验**：透出 ISO 原生菜单，本质是模拟该 ISO 在 CDROM 光驱中正常启动——
+  ISO 提供的引导功能（各菜单入口）都能正常使用，用户使用上无感差异。
 - **归一化启动**：不同发行版、不同 init 脚本体系（casper / dracut / mkinitcpio 等）的
   ISO 都走同一套机制启动，不借助 ISO 内部 findiso / fromiso 之类脚本定义。
 
 ## 核心想法
 
-### 引导：定制 GRUB 穿透 ISO
+### 形态：mboot.efi（基于 grub2 定制构建）
 
-- 用定制 GRUB 直接读取 ISO 内部的内核、initrd 与启动参数（穿透到 ISO 中的 GRUB 配置）；
-  启动参数按当前 ISO 自带的引导配置**转译提取**，随发行版更新自动跟随，不做硬编码参数表。
-- 不使用 ISO 自带的 GRUB 作为引导器。
-- 归一化边界：initrd 运行期零 per-ISO 定制、只用各发行版**原生文档化**的启动参数（如
-  casper `iso-scan/filename=`、dracut `root=live:`）；体系差异收敛到 helper 的 ISO
-  引导配置解析器这一层，不依赖 findiso/fromiso 之类非原生补丁机制。
+- mboot.efi 由 grub2 源码定制构建（grub-mkimage + 自制模块集），不是独立 UEFI 应用；
+  放 helper 镜像内作为 EFI 引导文件，镜像命名 **`MBT.HPR`**。`\EFI\MW\Helper\` 支持
+  多个 HPR 并存（现有 `WIN.HPR`、`MultiOS.HPR`），由 menu.config 的 `helper` 条目
+  选择启用（或按代码内嵌默认），**无需替换任何现有 HPR**。
+- 定制 grub2 代码分离在 mboot 项目内自行维护（vendored fork），不跟随上游；自制 grub 模块
+  承载 ISO/initrd/squashfs 解析与 overlay 构造等能力（细化见下文各节与架构文档）。
+
+### 引导：定制 GRUB 穿透 ISO（原生执行配置，命令层追加）
+
+- 不重写、不转译 ISO 的引导配置：定制 GRUB 以**原生解析器**加载并执行 ISO 内的 grub
+  配置（配置文件不动、解析不变），内核/initrd 由配置自身的 `linux` / `initrd` 命令装载。
+- 与原版 GRUB 的差异在执行层：改造 `linux` 命令实现启动参数**追加**、改造 `initrd`
+  命令实现定制 initrd **追加**（helper 内预置）——即「配置文件不动、解析不变、执行追加」。
+- 菜单与超时逻辑随 ISO 配置原样透出（不做二次干预）：各菜单入口按 ISO 原生行为执行，
+  目标是与「该 ISO 放进 CDROM 光驱正常启动」体验等价。
+- 不使用 ISO 自带的 GRUB 二进制作为引导器（用其配置，不用其执行程序）。
+- 归一化边界：initrd 运行期零 per-ISO 定制；仅追加各发行版**原生文档化**的介质定位参数
+  （如 casper `iso-scan/filename=`、dracut `root=live:`），不依赖 findiso/fromiso 之类
+  非原生补丁机制；体系差异收敛在 helper 的 `linux` / `initrd` 命令追加层。
 
 ### initrd 阶段：脚本检测 + 按需注入块设备映射模块（loop / dm），把 ISO 挂成虚拟光驱
 
+- 定制 initrd（检测脚本与各 init 体系挂点）预置在 helper 镜像（HPR）内，引导时由 GRUB
+  动态加载，经 `initrd` 参数叠加在 ISO 自身 initrd 之后（cpio 串联，后入的同名文件覆盖先入者）。
 - 注入靠「运行时脚本判断」实现，不随附预编译模块库——live ISO 的 initrd 本来就为
-  CD/live 启动而建，`loop.ko`、`dm-*` 通常已包含在 ISO（initrd 模块树）里，脚本按
-  下列层级检测、只补缺：
+  CD/live 启动而建，`loop.ko`、`dm-*` 以及目标分区的文件系统模块（`vfat` / `exfat` /
+  `ntfs3` 等）通常已在 ISO 内（initrd 模块树或同源模块树），脚本按下列层级检测、只补缺：
   1. 内核已内置 loop → 无需任何注入；
   2. initrd 模块树已含 → 直接 insmod（live ISO 的常态路径）；
-  3. initrd 缺、但模块在 ISO 内可达 → GRUB 期经 squashfs 驱动自提 .ko 打进 overlay
-     （模块与运行内核同源同版本，ABI 天然匹配；受 grub squashfs 压缩格式支持限制）；
-  4. 都不可达 → 该 ISO 判为无法归一化启动。
+  3. initrd 缺、但模块在 ISO 内可达 → （v1.x 增强）GRUB 期经 squashfs 驱动自提 .ko，
+     用 `newc:` 在内存中生成补丁 cpio 作为附加 initrd（不修改 helper 内静态 initrd；
+     模块与运行内核同源同版本，ABI 天然匹配；受 grub squashfs 压缩格式支持限制）；
+     **首版先实现检测与明确报错**；
+  4. 都不可达（含 ISO 内核未携带所需文件系统模块）→ 该 ISO 判为无法归一化启动。
 - 分工约束：loop 是内核唯一的「文件 → 块设备」原语，负责把 ISO 文件映射为 loop 块设备；
   dm（device-mapper）在块设备之上做叠加映射（快照/可写层，Fedora 系 `root=live:` 即
   loop + dm-snapshot）；dm 表只能引用块设备，无法从文件直接建块设备，不能完全替代 loop。
@@ -43,6 +62,9 @@
 - Windows 安装不走 loop/dm 注入路径；沿用现有 `Support/LiveCD/windows-iso.cfg` 的
   方案（multios-usb 风格）：GRUB loopback 挂 ISO → `newc:` 提取 `sources/boot.wim` →
   wimboot 引导，安装阶段再以注入的 mountiso 工具把 ISO 呈现给安装器。
+- Windows 侧组件与 Linux 侧同源处理：wimboot 本体、mountiso、`Winpeshl.ini`、`grubenv`
+  等均预置在 helper 镜像（HPR）内，引导时动态加载，经 `initrd` 参数的 `newc:` 条目
+  一并传入 wimboot。
 
 ## 参考项目
 
@@ -72,10 +94,12 @@ mboot 要的是用块设备映射注入（loop / dm 组合）做归一化，摆�
   GRUB 配置文件**（当前 helper 即 `/grub/vd.cfg`，字段 `vdir` / `vdisk` / `vpartuuid` /
   `vostype`）作为通讯通道；GRUB 启动时 `source` 该文件，再经 `search -f` 与
   `probe --part-uuid` 定位承载 ISO 的分区（现实现见 `Support/LiveCD/grub.cfg`）。
-- 因此 BootUI 侧「选中镜像 → 写配置 → 链式启动 helper」的现有链路可沿用，改动集中在
-  helper 内部：Linux 走 loop/dm 脚本检测注入，Windows 走 wimboot。
-- Secure Boot 环境：helper（定制 GRUB）本体沿用现有发布签名链装载；ISO 内内核/模块的
-  验签与 kernel lockdown 约束见开放项。
+  该文件在选中 ISO 后动态生成、不持久化——内存盘随本次启动销毁，下次启动重新生成；
+  多 ISO 由固件菜单多条目各自选择实现，与 `vd.cfg` 单实例不冲突。
+- BootUI 侧「选中镜像 → 写配置 → 链式启动 helper」的现有链路**不改动（硬约束）**，
+  改动集中在 helper 内部：Linux 走 loop/dm 脚本检测注入，Windows 走 wimboot。
+- Secure Boot：**不支持、不开启 SB**（已定案）——云固件虽支持 SB，但链路其他阶段无法
+  完整支持，mboot 不提供 SB 支持，部署需处于 SB 关闭状态。
 
 ## 待定 / 开放项
 
@@ -90,12 +114,10 @@ mboot 要的是用块设备映射注入（loop / dm 组合）做归一化，摆�
   「字面扫 `/dev/sr*` 或按 LABEL」一类脚本有效，对按设备类型过滤或走「引导器传设备参数」
   的体系无效。残余差异的收敛方式：casper 系投递其原生 `iso-scan/filename=`（内建 loop
   消费），dracut 系投递 `root=live:`、archiso 投递 `archisodevice=`——即「统一设备化步骤
-  + 少量按脚本体系的引导参数」；参数由 ISO 内引导配置转译提取（每族一个原生消费参数），
-  投递点（cmdline 或注入脚本）待验证。
+  + 少量按脚本体系的引导参数」；主体参数由 ISO 配置原生执行提供，helper 仅在 `linux`
+  命令追加每族一个原生介质定位参数，投递点与参数形态待验证。
   可写层机制也不一（Fedora 系 dm-snapshot、Ubuntu/Debian 系 overlayfs），待验证。
-- Secure Boot 硬约束（待设计）：SB 下 wimboot 链的装载需签名/shim；ISO 内 vmlinuz 未签名
-  会被拒；kernel lockdown 生效时只允许 insmod 带签名模块——第 1~3 档取自发行版 ISO 原件
-  （自带签名）可行，但封死「自编模块救急」式兜底，失败呈现需覆盖 SB 场景。
-- 定制 GRUB 的实现深度：原则是不动 GRUB C 源码，用官方 grub2 + 模块集 + cfg 实现
-  （loopback/newc/wimboot 等需求均在脚本与模块化能力内）；第三方件（wimboot、mountiso
-  等）的许可证与 GPLv3 的相容关系需在仓库注明。
+- ISO 原生菜单中非 Linux 入口（`chainloader` 类、依赖 BIOS/CD 语义的项）在 helper 环境下
+  的等价性需按实际 ISO 清单验证后界定（部分入口无对应语义时如何呈现，待定）。
+- grub2 定制树自行维护（不跟随上游）的配套事项：安全修复回掏节奏与最小增量原则待定；
+  第三方件（wimboot、mountiso 等）的许可证与 GPLv3 相容关系需在仓库注明。
