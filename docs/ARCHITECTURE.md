@@ -151,6 +151,11 @@
 > `autounattend.xml` 的 ISO。实测 Win11 可正常进入 Setup；LTSC 用例的分区页能看到 ISO
 > 所在分区（`MBOOTDATA`）。Win11 的 TPM 检查属于环境门槛，与 mboot 无关。
 
+> **固件 LiveCD 契约（实测）**：BootUI 对 `bootmode livecd` + `vdtype iso` 固定从
+> **ISO 所在卷**加载 `\EFI\MW\Helper\MultiOS.HPR`（菜单的 `helper` 字段被覆盖），并把
+> `vd.cfg` 写入该 helper ESP 的 `/grub/vd.cfg`。因此不改 BootUI 时，MBT.HPR 必须以
+> `MultiOS.HPR` 名字随 ISO 卷部署；第二块盘的 `vd.config` 不会进入 BootUI 菜单。
+
 ### 3.3 失败路径
 
 | 失败点 | 处理 |

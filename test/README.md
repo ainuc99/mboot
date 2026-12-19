@@ -100,6 +100,29 @@
 - 可视化：`-vga std -display gtk` 起窗口；长时运行需 `tmux` / `systemd --user`
   脱离工具会话，否则会话结束会被 SIGTERM 杀掉。
 
+### 真实固件端到端（MWVD-TEST，2026-12-19）
+
+用 `/mwvm/MWVD-TEST/MWVD-TEST-BASE.img` 的 qcow2 覆盖层启动，不改母盘：
+
+- p1 `EFI/MW/MW.efi`：原固件；`mw.config` 的 `timeout` 改为 30，便于选菜单。
+- p2（NTFS，`MWVD-TEST`）：放 `\ISO\<Win10 ISO>` 与
+  `\EFI\MW\Helper\MultiOS.HPR`（内容 = `build/MBT-fw.hpr`），并在根 `vd.config`
+  追加条目：
+  `vdtype iso` / `ostype windows` / `bootmode livecd`。
+- 结果：固件菜单出现 “Windows 10 21H2 ISO (mboot)” → 加载辅助启动镜像 →
+  `wimboot v2.8.0` → Win10 安装程序语言页。
+  证据：`build/fw-iso-setup.png`、`build/serial-fw-iso.log`。
+
+固件契约（实测 + 源码）：
+
+- `bootmode livecd` + `vdtype iso` 时，BootUI **固定从 ISO 所在卷**加载
+  `\EFI\MW\Helper\MultiOS.HPR`（`HelperBoot.c` / `MwBootLib.h`），菜单 `helper`
+  字段在这条路径被覆盖；并把 `vd.cfg` 写入 helper ESP 的 `/grub/vd.cfg`。
+  因此“不改 BootUI”的前提下，MBT.HPR 必须以 `MultiOS.HPR` 名字放到 ISO 卷。
+- 本测试环境实测：**第二块盘的 `vd.config` 未进入 BootUI 菜单**（卷不在 UI 列表，
+  `BootUiAddImageEntry` 返回 `volume not in UI list`）；把 ISO 与 helper 放到引导盘
+  p2 后菜单正常出现。
+
 ## 实测要点（踩坑记录）
 
 - **cpio 必须含目录条目**：用 `find . -type f` 打包时缺少 `./mboot/`，内核解包后
@@ -118,5 +141,5 @@
 ## 待办
 
 - Win11 完整安装需要 TPM 2.0（可装 `swtpm` 或用 LabConfig 绕过）；Win10 21H2 已验证进入部署
-- 真实固件（BootUI 选 ISO → vd.cfg）联调
+- LiveCD 的 helper 文件名被固件固定为 `MultiOS.HPR`，与“多 HPR 并存/按 menu.config 选择”存在冲突，需产品决策（改 BootUI 或接受该命名）
 - `MBT.HPR` 发布签名与 wimboot/mountiso 许可证复核

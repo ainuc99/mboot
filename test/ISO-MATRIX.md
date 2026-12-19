@@ -7,6 +7,7 @@
 | casper | ubuntu-26.04.1-desktop-amd64.iso | `601e30fbf5d97759367c632e2c33630665039b7e2158fd068403da3ccf1bda1f` | ext4 | pass | `-O ^64bit,^metadata_csum -m 0` |
 | Windows (wimboot) | zh-cn_windows_11_business_editions_version_26h2_x64_dvd_74d48a06.iso | `63fc3d2497f891d64946cb1e9a50c87fe24c605984712391c3441e2f78bc0eb5` | NTFS | boot-to-setup | 无 `autounattend.xml`；双盘（目标盘 disk 0 + helper/ISO disk 1）；TPM 检查阻断继续安装（ISO 可见性由 LTSC 用例分区页证实） |
 | Windows 10 (wimboot) | zh-cn_windows_10_consumer_editions_version_21h2_updated_sep_2022_x64_dvd_7583ae16.iso | `4a04679e31beb16d624216af1fb74ab718590edf4a5591c1f95431e4c47a374a` | NTFS | deploy-started | 无 `autounattend.xml`；双盘；越过分区选择，文件复制到 40% 后手动停止（后续为 Windows 自身安装流程） |
+| Windows 10 (firmware livecd) | 同上 | `4a04679e31beb16d624216af1fb74ab718590edf4a5591c1f95431e4c47a374a` | NTFS（引导盘 p2） | firmware-to-setup | `MWVD-TEST-BASE.img` qcow2 覆盖层；ISO 放 p2 `\ISO`，helper 以 `\EFI\MW\Helper\MultiOS.HPR` 命名；菜单→wimboot→语言页 |
 
 说明：
 
@@ -14,6 +15,9 @@
   不涉及 `/dev/sdd` 与 `/mwvm` 资产。
 - Windows 测试必须双盘：目标盘在前（Windows 的 disk 0），helper/ISO 盘在后；带
   `autounattend.xml` 的 ISO 会 `CLEAN disk 0`，单盘会把 ISO 分区一起删掉。
+- 真实固件（MWVD-TEST）实测：BootUI 只把引导盘的卷加入 UI 列表，第二块盘的
+  `vd.config` 不会出现在菜单；ISO 与 helper 需放引导盘数据分区。LiveCD 路径固定加载
+  该卷的 `\EFI\MW\Helper\MultiOS.HPR`（menu 的 `helper` 字段被覆盖）。
 - 换 ISO 版本时先更新本表，再跑回归。
 
 ## 回归记录
@@ -28,3 +32,4 @@
 | 2026-12-19 | M4 Windows | 双盘手工用例（Win11 26H2 无 autounattend） | 进入 Setup；ISO 分区可见；TPM 阻断继续 |
 | 2026-12-19 | M4 Windows 脚本 | `HELPER_IMG=build/helper-win11b.img test/run-win.sh` | PASS；120s 截图为语言选择页 |
 | 2026-12-19 | M4 Win10 部署 | 双盘手工（disk0 80G + disk1 `helper-win10.img`） | wimboot → Setup → 越过分区选择，文件复制 40%（截图 `build/win10-final.png`） |
+| 2026-12-19 | 真实固件 ISO | `MWVD-TEST-BASE.img` qcow2 覆盖层 + p2 `\ISO`/`MultiOS.HPR` | 固件菜单 → wimboot → Win10 Setup 语言页（`build/fw-iso-setup.png`） |

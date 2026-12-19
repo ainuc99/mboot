@@ -184,6 +184,15 @@ windows_boot():                    # 调用前：mboot_mode=windows，root=${vro
   **目标盘在前（disk 0）+ helper/ISO 盘在后（disk 1）** 的双盘布局，或使用无
   `autounattend.xml` 的 ISO。
 
+**固件 LiveCD 契约（2026-12-19 实测）**：
+
+- BootUI 对 `bootmode livecd` + `vdtype iso` **固定从 ISO 所在卷**加载
+  `\EFI\MW\Helper\MultiOS.HPR`（`HelperBoot.c` / `MwBootLib.h`），菜单的 `helper`
+  字段在这条路径被覆盖；随后把 `vd.cfg` 写入该 helper ESP 的 `/grub/vd.cfg`。
+- 因此不改 BootUI 时，MBT.HPR 必须以 `MultiOS.HPR` 的名字放到 ISO 卷；若把 ISO 放
+  第二块盘，其 `vd.config` 不会进入 BootUI 菜单（本测试环境实测，卷不在 UI 列表），
+  需把 ISO/helper 放到引导盘的数据分区。
+
 ### 3.7 grub 期失败
 
 - 统一入口 `mboot_fail(code, detail)`（grub 脚本函数）：串口/控制台输出
@@ -557,6 +566,7 @@ mboot_main():
 | 9 | M1 端到端（Fedora/Arch/Ubuntu）已通过；结果与固定版本见 `test/ISO-MATRIX.md` | 已完成（2026-12-19） |
 | 10 | M2 收口：调试开关显式化、E02/E04 失败用例、三族回归矩阵 | 已完成（2026-12-19，见 `test/README.md`） |
 | 11 | M4 Windows：wimboot + mountiso 进入 Setup（Win11 26H2）；Win10 21H2 越过分区选择进入文件复制（40% 后停止，后续为 Windows 自身流程） | 已完成（2026-12-19，见 `test/README.md`） |
+| 12 | 真实固件（MWVD-TEST）LiveCD：菜单加载 MultiOS.HPR(=MBT.HPR) → wimboot → Win10 Setup 语言页；固件 LiveCD helper 名固定为 MultiOS.HPR | 已完成（2026-12-19，见 `test/README.md`） |
 
 ## 附录 A：参数键汇总
 
