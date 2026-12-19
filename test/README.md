@@ -78,6 +78,9 @@
 - 双盘布局（Windows 用例必须）：
   - disk 0：80GB 空白目标盘（Setup 自行分区/安装）；
   - disk 1：helper + NTFS 数据分区放 ISO；QEMU `bootindex=0` 指向 disk 1。
+- 脚本：`test/run-win.sh [iso] [target-gb]`（默认 Win11 26H2、80G）；`WIN_GUI=1`
+  显示 GTK 窗口，默认 headless 并在 60/120/180s 截屏到 `build/win-*.ppm`；
+  `HELPER_IMG=...` 可复用已建 helper（`.stamp` 匹配时跳过 8GB 拷贝）。
 - **Windows ISO 的主树在 UDF**：ISO9660 视图只有 `readme.txt`；`udf` 作为
   `/grub/x86_64-efi/udf.mod` 只在 Windows 分支 `insmod`，注册顺序在 iso9660 之前。
 - **带 `autounattend.xml` 的 ISO（两个 LTSC）会 `CLEAN disk 0` 并预分区**：单盘会
@@ -105,6 +108,5 @@
 ## 待办
 
 - Windows 完整安装验证需要 TPM 2.0（可装 `swtpm` 或用 LabConfig 绕过；本轮未继续）
-- Windows 双盘用例脚本化（当前为手工两步：helper 盘 + 目标盘）
 - 路径含空格/引号（E08）与 Windows 组件缺失（E11）的失败用例
 - 真实固件（BootUI 选 ISO → vd.cfg）联调

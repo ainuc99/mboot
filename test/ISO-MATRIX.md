@@ -23,3 +23,4 @@
 | 2026-12-19 | M2 三族矩阵 | `test/run-matrix.sh all` | Fedora/Arch/Ubuntu 均 PASS |
 | 2026-12-19 | M2 失败用例 | `test/run-fail.sh e02`；`test/run-fail.sh e04` | E02/E04 断言通过（均停住等回车） |
 | 2026-12-19 | M4 Windows | 双盘手工用例（Win11 26H2 无 autounattend） | 进入 Setup；ISO 分区可见；TPM 阻断继续 |
+| 2026-12-19 | M4 Windows 脚本 | `HELPER_IMG=build/helper-win11b.img test/run-win.sh` | PASS；120s 截图为语言选择页 |
