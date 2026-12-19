@@ -32,15 +32,21 @@
 
 ### 2.1 镜像
 
-- 与现有 `WIN.HPR` / `MultiOS.HPR` 同形态：GPT 磁盘镜像，单 EFI System Partition（FAT32）。
-- 内嵌 `mboot.efi` 为 `EFI/BOOT/BOOTX64.EFI`（首版仅 X64，R1）。
-- 镜像大小按内容定（预计 10~20 MB，wimboot/mountiso 占主要），构建时校验上限并记录。
+- 与现有 `WIN.HPR` / `MultiOS.HPR` 同形态：GPT 磁盘镜像，单 EFI System Partition。
+- 默认 8MB：ESP 7MB、FAT16（1KB 簇）、p1 从 128 扇区开始；需要更大 ESP 时用
+  `ESP_MB`/`HPR_MB`/`ESP_START` 覆盖。
+- 内嵌三份 EFI：`EFI/BOOT/BOOTX64.EFI`（运行基线）、`BOOTIA32.EFI`、
+  `BOOTAA64.EFI`（后两者仅编译，未运行验证，R1）。
+- 三份 EFI + 工具装入后 ESP 约余 4.1MB。
 
 ### 2.2 目录布局
 
 | 路径 | 生成者 | 说明 |
 |------|--------|------|
-| `EFI/BOOT/BOOTX64.EFI` | 构建 | `mboot.efi`（定制 grub2 + 补丁） |
+| `EFI/BOOT/BOOTX64.EFI` | 构建 | `mboot.efi`（定制 grub2 + 补丁，运行基线） |
+| `EFI/BOOT/BOOTIA32.EFI` | 构建 | IA32 构建产物（仅编译，未运行验证） |
+| `EFI/BOOT/BOOTAA64.EFI` | 构建 | AARCH64 构建产物（仅编译，未运行验证） |
+| `/grub/{x86_64,i386,arm64}-efi/udf.mod` | 构建 | UDF 运行时模块，按 GRUB 平台目录分开放置 |
 | `/grub/grub.cfg` | 构建 | 引导期总控（§3） |
 | `/grub/family.cfg` | 构建 | 族识别路径表与例外表（§3.4/§3.5） |
 | `/grub/vd.cfg` | 固件（运行期） | 通讯通道，动态生成、不持久化 |
@@ -148,8 +154,9 @@ mboot_boot():
 ### 3.6 Windows 分支（`/grub/windows-iso.cfg`）
 
 Windows 安装介质的主文件树在 **UDF**（其 ISO9660 视图只有 `readme.txt` 等 stub），
-所以 `udf` 不内置于 `mboot.efi`，而是作为 `/grub/x86_64-efi/udf.mod` 随 HPR 发布；
-进入 Windows 分支后先 `insmod udf`（运行时注册，探测顺序在 iso9660 之前），再
+所以 `udf` 不内置于 `mboot.efi`，而是作为 `/grub/{x86_64,i386,arm64}-efi/udf.mod`
+随 HPR 发布（按 GRUB 平台目录分开放置）；进入 Windows 分支后先 `insmod udf`
+（运行时注册，探测顺序在 iso9660 之前），再
 `loopback`。实测（2026-12-19，Win11 26H2）Setup 能列出 ISO 所在数据分区并进入安装界面
 （后续被 Win11 的 TPM 检查阻断，属环境门槛）。
 
@@ -491,29 +498,29 @@ mboot_main():
 ## 8. 构建链详细设计
 
 ```
-1) grub fork 构建（x86_64-efi）
-   ./configure --target=x86_64 --with-platform=efi --disable-werror --disable-nls \
-       --disable-device-mapper --disable-libzfs --disable-sdl --disable-grub-emu-usb
+1) grub fork 构建（X64/IA32/AA64，各自 out-of-tree）
+   X64:  ./configure --target=x86_64 --with-platform=efi ...
+   IA32: ./configure --build=x86_64-linux-gnu --host=x86_64-linux-gnu \
+            --target=i386 --with-platform=efi ... TARGET_CC='gcc -m32'
+   AA64: ./configure --build=x86_64-linux-gnu --host=x86_64-linux-gnu \
+            --target=aarch64-linux-gnu --with-platform=efi ... \
+            TARGET_CC=aarch64-linux-gnu-gcc TARGET_OBJCOPY=... 
    touch grub-core/extra_deps.lst      # 2.12 tarball 缺失（已实测）
-   make -j"$(nproc)"
-2) mkimage 产出 mboot.efi
-   grub-mkimage -d build/grub/grub-core -O x86_64-efi -p /grub \
-       -c hpr/grub/embedded.cfg -o build/mboot.efi <模块列表>
-   模块列表：normal linux echo test search search_fs_file search_label probe loopback
-             configfile loadenv boot halt part_gpt part_msdos
-             fat exfat ntfs udf ext2 iso9660 gzio regexp cat sleep reboot
-             serial terminal gfxterm gfxmenu font png jpeg all_video efi_gop efi_uga
+   make -C 各自 build 目录 -j"$(nproc)"
+2) mkimage 产出三份 EFI
+   -O x86_64-efi / i386-efi / arm64-efi，分别输出
+   build/mboot.efi / mboot-ia32.efi / mboot-aa64.efi
+   模块列表共用；X64/IA32 含 efi_uga，AA64 去掉 arm64 不存在的 efi_uga。
    # 说明：newc: 是 linux loader 的语法；chainloader 为内核内置（无 .mod）；
    # save_env 由 loadenv 提供；模块名以 grub 2.12 构建产物校验（已实测通过）。
 3) 载荷打包
    (cd hpr/mboot-initrd && find . | LC_ALL=C sort | cpio -o -H newc --reproducible) \
        > build/initrd.cpio
-4) HPR 组装
-   truncate -s <size> build/MBT.HPR
-   sgdisk --clear --new=1:0:+<esp> --typecode=1:EF00 build/MBT.HPR
-   mkfs.vfat -F 32 ... 后以 mtools（mcopy -s）填入 §2.2 目录树
+4) HPR 组装（默认 8MB）
+   p1 从 128 扇区开始，ESP 7MB、FAT16 -s 2；sgdisk 用 -a 1 关闭对齐；
+   填入 BOOTX64/BOOTIA32/BOOTAA64 与 /grub/{x86_64,i386,arm64}-efi/udf.mod。
 5) 校验
-   sha256sum、文件清单、体积上限；随发布链签名
+   sha256sum、mdir 文件清单；三份 EFI 均 sbsign/sbverify；运行验证仅 X64。
 ```
 
 ## 9. 验收详细设计（R8）

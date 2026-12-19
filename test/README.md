@@ -91,8 +91,9 @@
 - 脚本：`test/run-win.sh [iso] [target-gb]`（默认 Win11 26H2、80G）；`WIN_GUI=1`
   显示 GTK 窗口，默认 headless 并在 60/120/180s 截屏到 `build/win-*.ppm`；
   `HELPER_IMG=...` 可复用已建 helper（`.stamp` 匹配时跳过 8GB 拷贝）。
-- **Windows ISO 的主树在 UDF**：ISO9660 视图只有 `readme.txt`；`udf` 作为
-  `/grub/x86_64-efi/udf.mod` 只在 Windows 分支 `insmod`，注册顺序在 iso9660 之前。
+- **Windows ISO 的主树在 UDF**：ISO9660 视图只有 `readme.txt`；`udf` 按 GRUB 平台目录
+  放在 `/grub/{x86_64,i386,arm64}-efi/udf.mod`，只在 Windows 分支 `insmod`，注册顺序在
+  iso9660 之前。Windows 路径运行基线为 X64。
 - **带 `autounattend.xml` 的 ISO（两个 LTSC）会 `CLEAN disk 0` 并预分区**：单盘会
   连 helper/ISO 分区一起删掉；双盘会预造 300MB EFI + 16MB MSR + 全盘 Windows 分区，
   在分区页点“下一步”报“选择此分区进行安装时出错”。这类 ISO 只适合验证“能进 Setup”，

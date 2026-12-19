@@ -137,7 +137,8 @@
 1~2 同 §3.1；**不执行第 3 步的 loopback/切根**：设置 `root=${vroot}`、`iso_path="${vfile}"`
 后进入 Windows 分支（loopback 由 `windows-iso.cfg` 自己完成）。
 3. Windows 安装介质的主文件树在 **UDF**（ISO9660 视图只有 `readme.txt` 等 stub）：
-   `udf` 不内置于 `mboot.efi`，而是作为 `/grub/x86_64-efi/udf.mod` 随 HPR 发布；
+   `udf` 不内置于 `mboot.efi`，而是作为 `/grub/{x86_64,i386,arm64}-efi/udf.mod`
+   随 HPR 发布（按 GRUB 平台目录分开放置）；
    进入 Windows 分支先 `insmod udf`（运行时注册，探测顺序在 iso9660 之前），再 `loopback`。
 4. 执行 Windows 流程（等价现有 `Support/LiveCD/windows-iso.cfg`）：
    - `linux /mboot/tools/wimboot-v2.8.0-1/wimboot.x86_64`（调试时保留 wimboot 横幅）；
@@ -320,7 +321,7 @@ test/                    QEMU 端到端（每族一例 + Windows）
 
 - 构建链：grub autotools → `grub-mkimage`（模块集 + 嵌入式入口配置）→ 载荷 cpio 打包
   → `MBT.HPR` 组装。
-- 目标架构：首版仅 `x86_64-efi`；IA32 / AARCH64 后续按需（R1 决议）。
+- 目标架构：运行基线 `x86_64-efi`；IA32/AARCH64 编译产物随 HPR，暂未运行验证（R1）。
 - 版本记录：mboot 版本自管；grub2 基线版本与 commit 记录在 `src/grub/BASE`。
 - 许可证：仓库 GPLv3；第三方件（wimboot、mountiso 等）来源与许可需注明（§9）。
 
