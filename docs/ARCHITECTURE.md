@@ -360,7 +360,7 @@ test/                    QEMU 端到端（每族一例 + Windows）
 | 4 | 非 Linux 菜单入口（`linux16`/`chainloader` 类）等价边界 | 待按 ISO 清单界定 |
 | 5 | ISO 所在文件系统可达性矩阵（FAT32/exFAT/NTFS/ext4 × 各族 initrd × ISO 内核是否携带对应 FS 模块；缺模块按档 4 报错） | 待验证 |
 | 6 | grub2 fork 的安全修复回掏：每次发版前对照 grub 安全公告评估一次，应急 CVE 单独处理；最小增量原则 | 已定节奏 |
-| 7 | 第三方件（wimboot/mountiso）许可证与 GPLv3 相容性注明 | 待办 |
+| 7 | 第三方件（wimboot/mountiso）许可证与 GPLv3 相容性注明 | 已完成（wimboot GPLv2+ / mountiso GPLv3，源码随包） |
 | 8 | 多 ISO：由固件菜单多条目各自选择（mboot 内不定义菜单） | 已定案（§1.2） |
 | 9 | ISO 内引导配置路径清单（各发行版实际路径） | 随实测补充 |
 | 10 | IA32 / AARCH64 的 `MBT.HPR` 扩展 | 首版不做（仅 X64） |

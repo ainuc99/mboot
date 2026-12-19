@@ -155,4 +155,4 @@ Fedora 45 LiveCD（真实固件）：
 
 - Win11 完整安装需要 TPM 2.0（可装 `swtpm` 或用 LabConfig 绕过）；Win10 21H2 已验证进入部署
 - LiveCD 的 helper 文件名被固件固定为 `MultiOS.HPR`，与“多 HPR 并存/按 menu.config 选择”存在冲突，需产品决策（改 BootUI 或接受该命名）
-- `MBT.HPR` 发布签名与 wimboot/mountiso 许可证复核
+- `MBT.HPR` 发布签名；wimboot/mountiso 许可证复核已完成（GPLv2+/GPLv3，源码随包）
