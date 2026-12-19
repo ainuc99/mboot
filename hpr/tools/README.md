@@ -4,11 +4,15 @@ Windows 路径第三方件，`mkhpr.sh` 会原样投放到 HPR 的 `/mboot/tools
 
 | 文件 | 来源 | SHA256 |
 |------|------|--------|
-| `wimboot-v2.8.0-1/wimboot.x86_64` | MultiOS-USB 构建的 wimboot v2.8.0-1（https://gitlab.com/MultiOS-USB/wimboot/-/releases/v2.8.0-1） | `f1d9c03f48f92e58ff3c54763d630ece3337e0415053fd7e0e1e5ba8750691aa` |
+| `wimboot-v2.8.0-1/wimboot.x86_64` | **本地静默 fork**：ipxe/wimboot v2.8.0 + MultiOS-USB 4 个 patch，仅删除欢迎横幅（详见 `SILENT.md`） | `1d4db6623fa64e2a361c204bfcb1fa95fbc5b411de667be412578b2492599c4d` |
+| `wimboot-v2.8.0-1/wimboot-v2.8.0-silent-src.tar.gz` | 上述 fork 的完整修改源码（GPLv2+ 合规） | `643a4d6da95bb2aa6c7cf83359fa3c1aaa07e079990b0d3233d604971b212740` |
 | `mountiso/mountiso64.exe` | MultiOS-USB mountiso v0.1.0（https://gitlab.com/MultiOS-USB/mountiso/-/releases/v0.1.0） | `72b0b68443bee9e92c9005227c56c75b3d5b7cbc0308e1a98391f5ed4f19c885` |
 | `windows/Winpeshl.ini` | MultiOS-USB 模板（启动 mountiso 后执行 `x:\setup.exe`） | — |
 
-- 上述二进制取自现有 `Support/Release/EFI/MW/Helper/MultiOS.HPR` 的 `/tools/`，未改动。
+- wimboot 原版二进制取自现有 `Support/Release/EFI/MW/Helper/MultiOS.HPR` 的 `/tools/`；
+  本地 fork 仅删除 `src/efimain.c` 的欢迎横幅，避免覆盖固件 BootUI 进度画面。
+  上游 `quiet` 压不掉横幅（横幅在解析命令行前打印）。
+- 重建：`cd hpr/tools/wimboot-v2.8.0-1 && ./build-silent.sh`（源码已随包，离线可建）。
 - `mountiso/SHA256SUMS` 为上游自带校验文件，64 位哈希与上表一致。
-- 许可证随上游（wimboot / mountiso），入库仅保存二进制与来源；GPL 兼容性复核见
-  `docs/ARCHITECTURE.md` §9-7（待办）。
+- 许可证：wimboot 为 GPLv2-or-later（与 mboot GPLv3 兼容），完整源码已随包；
+  mountiso 许可证随上游，GPL 兼容性复核见 `docs/ARCHITECTURE.md` §9-7（待办）。
