@@ -1,0 +1,155 @@
+#!/bin/sh
+# mboot initramfs common helpers (POSIX sh).  Sourced by /mboot/init.
+
+MBOOT_MNT=/tmp/mboot-src
+MBOOT_PROBE=/tmp/mboot-probe
+
+mboot_log() {
+  echo "mboot: $*" > /dev/kmsg 2>/dev/null
+  echo "mboot: $*" > /dev/console 2>/dev/null
+}
+
+mboot_cmdline_get() {
+  _key="$1"; _val=""
+  for _t in $(cat /proc/cmdline); do
+    case "$_t" in
+      "$_key"=*) _val=${_t#*=} ;;
+    esac
+  done
+  printf '%s' "$_val"
+}
+
+mboot_bootstrap() {
+  export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  mkdir -p /dev /proc /sys /tmp /run "$MBOOT_MNT" "$MBOOT_PROBE" 2>/dev/null
+  mount -t devtmpfs devtmpfs /dev 2>/dev/null
+  mount -t sysfs sysfs /sys 2>/dev/null
+  mount -t proc proc /proc 2>/dev/null
+}
+
+mboot_fail() {
+  _code="$1"; _detail="$2"
+  mboot_log "fail code=$_code detail=$_detail"
+  echo "mboot: boot failed ($_code) $_detail" > /dev/console 2>/dev/null
+  echo "mboot: 启动失败（$_code），按任意键重启" > /dev/console 2>/dev/null
+  _n=0
+  while [ "$_n" -lt 3 ]; do
+    read -r _ < /dev/console && break
+    _n=$((_n + 1)); sleep 1
+  done
+  reboot -f 2>/dev/null || systemctl reboot -f 2>/dev/null || echo b > /proc/sysrq-trigger
+  while :; do sleep 60; done
+}
+
+mboot_ensure_loop() {
+  [ -e /sys/module/loop ] && { mboot_log "evt=loop tier=1"; return 0; }
+  modprobe loop 2>/dev/null && { mboot_log "evt=loop tier=2"; return 0; }
+  for _m in /lib/modules/"$(uname -r)"/kernel/drivers/block/loop.ko \
+            /usr/lib/modules/"$(uname -r)"/kernel/drivers/block/loop.ko; do
+    [ -f "$_m" ] && insmod "$_m" 2>/dev/null && { mboot_log "evt=loop tier=2"; return 0; }
+  done
+  mboot_fail E03 "loop unavailable"
+}
+
+mboot_ensure_fs() {
+  _t="$1"
+  modprobe "$_t" 2>/dev/null && return 0
+  for _m in /lib/modules/"$(uname -r)"/kernel/fs/"$_t"/"$_t".ko \
+            /usr/lib/modules/"$(uname -r)"/kernel/fs/"$_t"/"$_t".ko; do
+    [ -f "$_m" ] && insmod "$_m" 2>/dev/null && return 0
+  done
+  return 1
+}
+
+mboot_fs_types() {
+  case "$1" in
+    ntfs) echo "ntfs3 ntfs" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+mboot_mount_source() {
+  _dev="$1"; _mnt="$2"
+  _type=$(blkid -o value -s TYPE "$_dev" 2>/dev/null)
+  [ -n "$_type" ] || mboot_fail E04 "unknown fs on $_dev"
+  for _t in $(mboot_fs_types "$_type"); do
+    mboot_ensure_fs "$_t" || continue
+    mount -t "$_t" -o ro "$_dev" "$_mnt" 2>/dev/null && { mboot_log "evt=fs type=$_t"; return 0; }
+  done
+  mboot_fail E04 "mount $_type on $_dev failed"
+}
+
+mboot_wait_device() {
+  _uuid="$1"; _i=0
+  [ -n "$_uuid" ] || return 0
+  while [ "$_i" -lt 20 ]; do
+    _d=$(blkid -U "$_uuid" 2>/dev/null)
+    [ -n "$_d" ] && { printf '%s' "$_d"; return 0; }
+    if [ -e "/dev/disk/by-uuid/$_uuid" ]; then
+      readlink -f "/dev/disk/by-uuid/$_uuid" 2>/dev/null && return 0
+    fi
+    sleep 0.5; _i=$((_i + 1))
+  done
+  return 0
+}
+
+mboot_scan_by_file() {
+  _path="$1"
+  for _d in /sys/class/block/*; do
+    _n=${_d##*/}
+    case "$_n" in loop*|ram*|fd*|sr*) continue ;; esac
+    [ -b "/dev/$_n" ] || continue
+    _type=$(blkid -o value -s TYPE "/dev/$_n" 2>/dev/null)
+    for _t in ${_type:-ext4 vfat exfat ntfs3 ntfs}; do
+      mboot_ensure_fs "$_t" >/dev/null 2>&1 || continue
+      mount -t "$_t" -o ro "/dev/$_n" "$MBOOT_PROBE" 2>/dev/null || continue
+      if [ -f "$MBOOT_PROBE$_path" ]; then
+        mboot_log "evt=scan hit dev=/dev/$_n type=$_t"
+        umount "$MBOOT_PROBE" 2>/dev/null
+        printf '%s' "/dev/$_n"; return 0
+      fi
+      umount "$MBOOT_PROBE" 2>/dev/null
+    done
+  done
+  return 0
+}
+
+mboot_attach_iso() {
+  _mnt="$1"; _path="$2"
+  _f="${_mnt}${_path}"
+  [ -f "$_f" ] || mboot_fail E02 "iso missing $_f"
+  [ -e /dev/loop7 ] || mknod /dev/loop7 b 7 7 2>/dev/null
+  [ -e /dev/loop7 ] || mboot_fail E03 "no /dev/loop7"
+  losetup -r /dev/loop7 "$_f" 2>/dev/null || mboot_fail E05 "losetup failed"
+  mboot_log "evt=loop_ready dev=/dev/loop7"
+}
+
+mboot_main() {
+  _iso=$(mboot_cmdline_get mboot.iso)
+  [ -n "$_iso" ] || { mboot_log "evt=rdinit_skip"; return 0; }
+  _uuid=$(mboot_cmdline_get mboot.fs_uuid)
+  _fam=$(mboot_cmdline_get mboot.family)
+  mboot_log "evt=rdinit_start family=$_fam"
+
+  # Storage drivers may be modules loaded later by udev (e.g. Ubuntu casper);
+  # preload common ones and wait briefly for block devices.
+  for _m in ahci libahci ata_piix sd_mod scsi_mod usb-storage xhci_pci xhci_hcd \
+            virtio_blk virtio_pci nvme nvme_core; do
+    modprobe "$_m" 2>/dev/null
+  done
+  _i=0
+  while [ "$_i" -lt 20 ]; do
+    _lines=$(wc -l < /proc/partitions 2>/dev/null)
+    [ "${_lines:-0}" -gt 1 ] && break
+    sleep 0.5; _i=$((_i + 1))
+  done
+
+  mboot_ensure_loop
+  _dev=$(mboot_wait_device "$_uuid")
+  [ -n "$_dev" ] || _dev=$(mboot_scan_by_file "$_iso")
+  [ -n "$_dev" ] || mboot_fail E12 "partition not found"
+  mboot_mount_source "$_dev" "$MBOOT_MNT"
+  mboot_attach_iso "$MBOOT_MNT" "$_iso"
+  umount "$MBOOT_MNT" 2>/dev/null
+  mboot_log "evt=rdinit_done"
+}

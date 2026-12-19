@@ -33,6 +33,7 @@
 #include <grub/i18n.h>
 #include <grub/lib/cmdline.h>
 #include <grub/verify.h>
+#include "../mboot.h"
 
 GRUB_MOD_LICENSE ("GPLv3+");
 
@@ -375,6 +376,12 @@ grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
   grub_efi_boot_services_t *b = grub_efi_system_table->boot_services;
   grub_efi_status_t status;
 
+  if (mboot_prepend_initrd_argv (&argc, &argv) != GRUB_ERR_NONE)
+    {
+      grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
+      goto fail;
+    }
+
   if (argc == 0)
     {
       grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
@@ -461,6 +468,12 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   grub_err_t err;
 
   grub_dl_ref (my_mod);
+
+  if (mboot_augment_linux_argv (&argc, &argv) != GRUB_ERR_NONE)
+    {
+      grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
+      goto fail;
+    }
 
   if (grub_is_shim_lock_enabled () == true)
     {
@@ -576,6 +589,7 @@ fail:
 
 
 static grub_command_t cmd_linux, cmd_initrd;
+static grub_command_t cmd_linuxefi, cmd_initrdefi;
 
 GRUB_MOD_INIT (linux)
 {
@@ -583,11 +597,18 @@ GRUB_MOD_INIT (linux)
 				     N_("Load Linux."));
   cmd_initrd = grub_register_command ("initrd", grub_cmd_initrd, 0,
 				      N_("Load initrd."));
+  /* Fedora/SUSE style aliases used by ISO grub.cfg files. */
+  cmd_linuxefi = grub_register_command ("linuxefi", grub_cmd_linux, 0,
+					N_("Load Linux (EFI alias)."));
+  cmd_initrdefi = grub_register_command ("initrdefi", grub_cmd_initrd, 0,
+					 N_("Load initrd (EFI alias)."));
   my_mod = mod;
 }
 
 GRUB_MOD_FINI (linux)
 {
-  grub_unregister_command (cmd_linux);
+  grub_unregister_command (cmd_initrdefi);
+  grub_unregister_command (cmd_linuxefi);
   grub_unregister_command (cmd_initrd);
+  grub_unregister_command (cmd_linux);
 }

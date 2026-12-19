@@ -6,7 +6,8 @@ extracted: 2026-12-19
 - 保持本目录为干净的 vendored 源码；构建在 out-of-tree 目录（tools/build-grub.sh 会创建 build/grub）。
 - configure 参数：--target=x86_64 --with-platform=efi --disable-werror --disable-nls
   --disable-device-mapper --disable-libzfs --disable-sdl --disable-grub-emu-usb
-- 2.12 tarball 缺 grub-core/extra_deps.lst：构建前 `touch` 一个空文件（已验证可构建）。
+- 2.12 tarball 缺 grub-core/extra_deps.lst：仓库已提交空文件（缺失时构建会报
+  `No rule to make target '../grub-core/extra_deps.lst'`）。
 - grub-mkimage 必须加 `-d <build>/grub-core`（模块与 moddep.lst 在构建目录，不在安装前缀）。
 - `chainloader` 是内核内置命令，没有 .mod（模块清单里不要写 chainloader）；
   `newc:` 是 linux loader 语法，不是模块。

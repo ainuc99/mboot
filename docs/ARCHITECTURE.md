@@ -109,9 +109,10 @@
 3. `loopback loop "${vfile}"`；设置 `root=(loop)`、`prefix=<ISO 引导前缀>`，导出
    `iso_path` 等外部引导器契约变量。
 4. 执行 ISO 的引导配置（原生解析，不做转译）：**默认执行 ISO 原生 grub 配置**
-   （`/boot/grub/grub.cfg`、`/boot/grub2/grub.cfg`、`/grub/grub.cfg` 等，路径清单按
-   §8 实测确认）；仅当某族实测确认其原生配置在 loopback 环境存在不可用入口时，按族
-   例外改用 ISO 的 `loopback.cfg`（例外清单登记于 §8）。
+   （`/boot/grub/grub.cfg`、`/boot/grub2/grub.cfg`、`/grub/grub.cfg`；无上述配置时
+   回退 `/boot/grub/loopback.cfg`——Arch 2026.11 实测仅提供 loopback.cfg，依赖
+   `iso_path`）；仅当某族实测确认原生配置在 loopback 环境存在不可用入口时，按族
+   例外改用 `loopback.cfg`（例外清单登记于 §8）。
 5. ISO 原生菜单与超时逻辑原样呈现（不干预、不强制默认项）。
 6. 用户选择菜单项后：
    - `linux` / `linuxefi`：保留原参数，**追加** `rdinit=/mboot/init`、mboot 通用参数块

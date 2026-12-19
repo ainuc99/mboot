@@ -110,11 +110,11 @@ mboot_boot():
 
 按 ISO 内固定路径判定，只做"存在性探测"，不解析配置内容：
 
-| 族 | 判据（任一命中） |
+| 族 | 判据（目录存在，2026-12-19 三族实测） |
 |----|------------------|
-| `casper` | `(loop)/casper/filesystem.squashfs` 或目录 `/casper` |
-| `dracut` | `(loop)/LiveOS/squashfs.img` 或目录 `/LiveOS` |
-| `archiso` | `(loop)/arch/x86_64/airootfs.sfs` 或目录 `/arch` |
+| `casper` | `(loop)/casper` 目录（Ubuntu 26.04 的 squashfs 文件名已变化，勿按固定文件判断） |
+| `dracut` | `(loop)/LiveOS` 目录 |
+| `archiso` | `(loop)/arch` 目录 |
 | `unknown` | 以上均不命中（记录 `E09` 警告，继续尝试） |
 
 > 路径清单集中在 `/grub/family.cfg` 维护；识别结果写入 `family` 变量。
@@ -126,7 +126,8 @@ mboot_boot():
 
   # linux：默认执行 ISO 原生 grub 配置
   cfg=""
-  for p in (loop)/boot/grub/grub.cfg (loop)/boot/grub2/grub.cfg (loop)/grub/grub.cfg:
+  for p in (loop)/boot/grub/grub.cfg (loop)/boot/grub2/grub.cfg (loop)/grub/grub.cfg \
+           (loop)/boot/grub/loopback.cfg:
       if exists "${p}": cfg=${p}; break
   # 例外表（/grub/family.cfg）：family=xxx mode=loopback → 改用 (loop)/boot/grub/loopback.cfg
   if [ "${family_mode}" = "loopback" ] and exists (loop)/boot/grub/loopback.cfg:
@@ -139,6 +140,8 @@ mboot_boot():
 ```
 
 - 例外表仅登记**实测确认**原生配置存在不可用入口的族；默认空表。
+- Arch 2026.11 实测仅提供 `/boot/grub/loopback.cfg`（无 `grub.cfg`），按回退执行；
+  loopback.cfg 依赖 `iso_path`（已导出）。
 - 无 grub 配置的 ISO（BIOS-only）落到 `E10`：首版不支持，需明确报错。
 - 菜单、超时、默认项均由 ISO 配置自身决定（Q9）。
 
@@ -451,7 +454,7 @@ mboot_main():
        -c hpr/grub/embedded.cfg -o build/mboot.efi <模块列表>
    模块列表：normal linux echo test search search_fs_file search_label probe loopback
              configfile loadenv boot halt part_gpt part_msdos
-             fat exfat ntfs udf ext2 regexp cat sleep reboot
+             fat exfat ntfs udf ext2 iso9660 gzio regexp cat sleep reboot
              serial terminal gfxterm gfxmenu font png jpeg all_video efi_gop efi_uga
    # 说明：newc: 是 linux loader 的语法；chainloader 为内核内置（无 .mod）；
    # save_env 由 loadenv 提供；模块名以 grub 2.12 构建产物校验（已实测通过）。
@@ -518,6 +521,7 @@ mboot_main():
 | 6 | 例外表（loopback.cfg）触发条件 | 逐族菜单入口实测 |
 | 7 | Windows 组件路径迁移后的 wimboot 行为 | Win10/11 QEMU |
 | 8 | `test/ISO-MATRIX.md` 建立与版本固定 | 首轮回归前 |
+| 9 | M1 端到端（Fedora/Arch/Ubuntu）已通过；结果与固定版本见 `test/ISO-MATRIX.md` | 已完成（2026-12-19） |
 
 ## 附录 A：参数键汇总
 
