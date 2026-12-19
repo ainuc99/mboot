@@ -1,0 +1,17 @@
+#!/bin/sh
+# mboot init wrapper（v0 骨架）
+# 由内核以 rdinit=/mboot/init 启动；完成设备准备后 exec 发行版原 /init。
+# 2026-12-19 验证：该包装器在 Ubuntu(casper)/Fedora(dracut)/Arch(archiso) 均可让原 init 正常继续。
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mount -t sysfs sysfs /sys 2>/dev/null
+mount -t proc proc /proc 2>/dev/null
+
+# TODO(M1)：
+#  1. 从 /proc/cmdline 读取 mboot.iso / mboot.fs_uuid / mboot.family
+#  2. 有界等待目标块设备；modprobe loop（支持 .ko.zst/.ko.xz）
+#  3. 按 fs_uuid（或文件扫描）只读挂载源分区
+#  4. losetup -r /dev/loop7 <iso>；umount 源分区
+#  5. 失败走 mboot: fail 提示并停住（R3）
+exec /init
