@@ -14,8 +14,12 @@ ESP_MB=${ESP_MB:-7}
 HPR_MB=${HPR_MB:-8}
 ESP_START=${ESP_START:-128}
 MBOOT_EFI=${MBOOT_EFI:-$BUILD/mboot.efi}
+MBOOT_EFI_IA32=${MBOOT_EFI_IA32:-$BUILD/mboot-ia32.efi}
+MBOOT_EFI_AA64=${MBOOT_EFI_AA64:-$BUILD/mboot-aa64.efi}
 
 [ -f "$MBOOT_EFI" ] || { echo "missing mboot EFI: $MBOOT_EFI" >&2; exit 1; }
+[ -f "$MBOOT_EFI_IA32" ] || { echo "missing IA32 EFI: $MBOOT_EFI_IA32" >&2; exit 1; }
+[ -f "$MBOOT_EFI_AA64" ] || { echo "missing AA64 EFI: $MBOOT_EFI_AA64" >&2; exit 1; }
 
 ESP="$BUILD/esp.img"
 rm -f "$ESP" "$OUT"
@@ -27,11 +31,16 @@ else
   FAT_OPTS="-F 16 -s 2"
 fi
 mkfs.vfat $FAT_OPTS -n MBOOT "$ESP" >/dev/null
-mmd -i "$ESP" ::/EFI ::/EFI/BOOT ::/grub ::/grub/x86_64-efi ::/mboot
+mmd -i "$ESP" ::/EFI ::/EFI/BOOT ::/grub \
+    ::/grub/x86_64-efi ::/grub/i386-efi ::/grub/arm64-efi ::/mboot
 mmd -i "$ESP" ::/mboot/tools ::/mboot/tools/wimboot-v2.8.0-1 \
     ::/mboot/tools/mountiso ::/mboot/tools/windows
 mcopy -i "$ESP" "$MBOOT_EFI" ::/EFI/BOOT/BOOTX64.EFI
+mcopy -i "$ESP" "$MBOOT_EFI_IA32" ::/EFI/BOOT/BOOTIA32.EFI
+mcopy -i "$ESP" "$MBOOT_EFI_AA64" ::/EFI/BOOT/BOOTAA64.EFI
 mcopy -i "$ESP" "$BUILD/grub/grub-core/udf.mod" ::/grub/x86_64-efi/udf.mod
+mcopy -i "$ESP" "$BUILD/grub-ia32/grub-core/udf.mod" ::/grub/i386-efi/udf.mod
+mcopy -i "$ESP" "$BUILD/grub-aa64/grub-core/udf.mod" ::/grub/arm64-efi/udf.mod
 mcopy -i "$ESP" "$ROOT/hpr/grub/grub.cfg" ::/grub/grub.cfg
 mcopy -i "$ESP" "$ROOT/hpr/grub/windows-iso.cfg" ::/grub/windows-iso.cfg
 mcopy -i "$ESP" "$ROOT/hpr/grub/grubenv" ::/grub/grubenv

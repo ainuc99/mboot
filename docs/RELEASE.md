@@ -1,8 +1,8 @@
 # Release build（签名 MBT.HPR）
 
-`tools/build-release.sh` 负责构建 → 签名 `mboot.efi` → 打包 `MBT.HPR` → 校验，
-用于正式发布链。**HPR 容器本身没有 EFI 签名**：Secure Boot 校验的是 HPR 内 ESP 的
-`/EFI/BOOT/BOOTX64.EFI`（即 `mboot.efi`），所以必须**先签 EFI、再打包**。
+`tools/build-release.sh` 负责构建 → 签名 X64/IA32/AARCH64 三份 EFI → 打包 `MBT.HPR`
+→ 校验，用于正式发布链。**HPR 容器本身没有 EFI 签名**：Secure Boot 校验的是 HPR 内
+ESP 对应架构的 `BOOT*.EFI`，所以必须**先签 EFI、再打包**。
 现有 `Support/SecureBoot/tools/sign_efi.sh` 只扫描 `.efi` 文件，不能签 HPR。
 
 ## 命令
@@ -18,13 +18,24 @@ MBOOT_DB_CERT=/path/to/mw-db.crt \
 - 第 1/2 参是 `vd.cfg` 的占位值；固件启动时会覆盖 `/grub/vd.cfg`，发布 HPR 不依赖它们。
 - 第 4 参 `debug=1` 会写 `mboot_debug=1`（仅测试）；正式发布用 `0`。
 - 第 5 参 `ostype` 为占位，固件按菜单条目覆盖；Linux/Windows 发布可用同一 HPR。
-- 签名失败、或 HPR 内 ESP 的 `BOOTX64.EFI` 校验失败时脚本会退出非 0。
+- 签名失败、或 HPR 内任一 `BOOT*.EFI` 校验失败时脚本会退出非 0。
 
 ## 默认尺寸（约 8MB）
 
 `mkhpr.sh` 默认 `ESP_MB=7`、`HPR_MB=8`、`ESP_START=128`，小 ESP 用
 **FAT16 + 1KB 簇**（与 `WIN.HPR` 同量级，避免 160MB 空包）；需要更大 ESP 时用同名
 环境变量覆盖。8MB 包已在真实固件中启动到 Win10 Setup 验证。
+
+## 三架构布局
+
+`MBT.HPR` 的 ESP 同时包含：
+
+- `/EFI/BOOT/BOOTX64.EFI`、`BOOTIA32.EFI`、`BOOTAA64.EFI`（构建/签名产物，文件名不同）；
+- `/grub/x86_64-efi/udf.mod`、`/grub/i386-efi/udf.mod`、`/grub/arm64-efi/udf.mod`
+  （同名模块按 GRUB 平台目录分开，不会互相覆盖）；
+- `grub.cfg`、`initrd.cpio`、`grubenv`、`/mboot/tools/` 三架构共用。
+
+IA32/AARCH64 为**编译产物**，尚未做运行验证；运行基线仍是 X64。
 
 ## 可选：装入发布模板
 

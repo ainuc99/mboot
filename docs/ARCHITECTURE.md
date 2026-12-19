@@ -28,7 +28,8 @@
   动态生成的瞬时配置（不持久化，helper 内存盘随本次启动销毁）；多 ISO 支持由固件菜单
   多条目各自选择 ISO 实现，与 `vd.cfg` 单实例不冲突。
 - **不改动 BootUI / 固件协议**：通讯契约沿用现有 `vd.cfg` 字段（硬约束）。
-- **首版仅 X64**：只构建 `x86_64-efi` 的 `MBT.HPR`；IA32 / AARCH64 后续按需扩展。
+- **首版运行仅 X64**：运行验证以 `x86_64-efi` 为准；IA32/AARCH64 的编译产物已随
+  `MBT.HPR`（`BOOTIA32.EFI`/`BOOTAA64.EFI` + 各自 `udf.mod`），暂未做运行验证。
 - **只支持内核可见的真实存储**：ISO 所在分区必须由目标内核自带驱动识别（AHCI/NVMe/
   USB/SATA 等）；位于固件虚拟盘（VHDX 容器）内的 ISO 首版不支持（目标内核无驱动）。
 
@@ -73,11 +74,13 @@
 
 | 路径 | 内容 | 说明 |
 |------|------|------|
-| `EFI/BOOT/BOOTX64.EFI` | `mboot.efi` | 定制 grub2 构建产物（内嵌自制模块） |
+| `EFI/BOOT/BOOTX64.EFI` | `mboot.efi` | 定制 grub2 构建产物（X64，运行验证基线） |
+| `EFI/BOOT/BOOTIA32.EFI` | `mboot-ia32.efi` | IA32 构建产物（仅编译，未运行验证） |
+| `EFI/BOOT/BOOTAA64.EFI` | `mboot-aa64.efi` | AARCH64 构建产物（仅编译，未运行验证） |
 | `/grub/grub.cfg` | mboot 入口配置 | 定位 ISO、loopback、执行 ISO 配置、Windows 分支 |
 | `/grub/vd.cfg` | 固件动态生成 | 通讯通道（`vdir`/`vdisk`/`vpartuuid`/`vostype`）；不持久化，随内存盘本次启动后销毁 |
 | `/grub/grubenv` | grubenv | Windows 路径使用（`save_env iso_path`，mountiso 读取） |
-| `/grub/x86_64-efi/udf.mod` | 运行时模块 | Windows 安装介质主树在 UDF；仅在 Windows 分支 `insmod udf` |
+| `/grub/{x86_64,i386,arm64}-efi/udf.mod` | 运行时模块 | Windows 安装介质主树在 UDF；仅在 Windows 分支 `insmod udf`，按 GRUB 平台目录分开放置 |
 | `/grub/family.cfg` | 构建 | 族识别路径表与 loopback 例外表（§3.4/§3.5） |
 | `/mboot/initrd.cpio` | 注入载荷 | `/mboot/init`（rdinit 包装器）+ 公共脚本（§5） |
 | `/mboot/version` | 构建 | 载荷协议版本标记 |
@@ -363,7 +366,7 @@ test/                    QEMU 端到端（每族一例 + Windows）
 | 7 | 第三方件（wimboot/mountiso）许可证与 GPLv3 相容性注明 | 已完成（wimboot GPLv2+ / mountiso GPLv3，源码随包） |
 | 8 | 多 ISO：由固件菜单多条目各自选择（mboot 内不定义菜单） | 已定案（§1.2） |
 | 9 | ISO 内引导配置路径清单（各发行版实际路径） | 随实测补充 |
-| 10 | IA32 / AARCH64 的 `MBT.HPR` 扩展 | 首版不做（仅 X64） |
+| 10 | IA32 / AARCH64 的 `MBT.HPR` 扩展 | 编译产物已入 HPR（未运行验证） |
 | 11 | `test/ISO-MATRIX.md` 创建与版本固定 | 已完成（2026-12-19） |
 
 ## 附录 A：方向性决议记录（Q1~Q9）
@@ -385,7 +388,7 @@ test/                    QEMU 端到端（每族一例 + Windows）
 
 | 编号 | 决议 |
 |------|------|
-| R1 | 首版仅 X64（`x86_64-efi`） |
+| R1 | 首版运行仅 X64（`x86_64-efi`）；IA32/AARCH64 编译产物随 HPR（未运行验证） |
 | R2 | 默认执行 ISO 原生 `grub.cfg`；loopback 环境不可用入口按族例外切 `loopback.cfg`（例外清单进 §8） |
 | R3 | 失败一律停住显示、按键重启，不自动重启/不循环 |
 | R4 | EFI 不可用入口（`linux16` 类）照常显示、选择时明确报错 |

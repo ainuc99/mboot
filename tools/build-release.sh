@@ -27,22 +27,36 @@ if [ "$SIGN" = "1" ]; then
   command -v sbsign  >/dev/null 2>&1 || { echo "missing sbsign" >&2; exit 1; }
   command -v sbverify >/dev/null 2>&1 || { echo "missing sbverify" >&2; exit 1; }
 
-  rm -f "$BUILD/mboot.signed.efi"
-  sbsign --key "$MBOOT_DB_KEY" --cert "$MBOOT_DB_CERT" \
-    --output "$BUILD/mboot.signed.efi" "$BUILD/mboot.efi"
-  sbverify --cert "$MBOOT_DB_CERT" "$BUILD/mboot.signed.efi"
+  sign_one() {
+    src=$1 out=$2
+    rm -f "$out"
+    sbsign --key "$MBOOT_DB_KEY" --cert "$MBOOT_DB_CERT" \
+      --output "$out" "$src"
+    sbverify --cert "$MBOOT_DB_CERT" "$out"
+  }
+  sign_one "$BUILD/mboot.efi"       "$BUILD/mboot.signed.efi"
+  sign_one "$BUILD/mboot-ia32.efi"  "$BUILD/mboot-ia32.signed.efi"
+  sign_one "$BUILD/mboot-aa64.efi"  "$BUILD/mboot-aa64.signed.efi"
   EFI="$BUILD/mboot.signed.efi"
+  EFI_IA32="$BUILD/mboot-ia32.signed.efi"
+  EFI_AA64="$BUILD/mboot-aa64.signed.efi"
 else
   EFI="$BUILD/mboot.efi"
+  EFI_IA32="$BUILD/mboot-ia32.efi"
+  EFI_AA64="$BUILD/mboot-aa64.efi"
 fi
 
-MBOOT_EFI="$EFI" "$ROOT/tools/mkhpr.sh" "$PARTUUID" "$VDISK" "$OUT" "$DEBUG" "$OSTYPE"
+MBOOT_EFI="$EFI" MBOOT_EFI_IA32="$EFI_IA32" MBOOT_EFI_AA64="$EFI_AA64" \
+  "$ROOT/tools/mkhpr.sh" "$PARTUUID" "$VDISK" "$OUT" "$DEBUG" "$OSTYPE"
 
 if [ "$SIGN" = "1" ]; then
-  # Verify the copy actually packed into the HPR ESP, not just the source file.
-  mcopy -i "$BUILD/esp.img" ::/EFI/BOOT/BOOTX64.EFI "$BUILD/mboot.esp.check.efi"
-  sbverify --cert "$MBOOT_DB_CERT" "$BUILD/mboot.esp.check.efi"
-  rm -f "$BUILD/mboot.esp.check.efi"
+  # Verify the copies actually packed into the HPR ESP, not just the source files.
+  for pair in "BOOTX64.EFI:mboot" "BOOTIA32.EFI:mboot-ia32" "BOOTAA64.EFI:mboot-aa64"; do
+    name=${pair%%:*}; stem=${pair##*:}
+    mcopy -i "$BUILD/esp.img" "::/EFI/BOOT/$name" "$BUILD/$stem.esp.check.efi"
+    sbverify --cert "$MBOOT_DB_CERT" "$BUILD/$stem.esp.check.efi"
+    rm -f "$BUILD/$stem.esp.check.efi"
+  done
 fi
 
 if [ -n "${MBOOT_INSTALL_DIR:-}" ]; then

@@ -151,6 +151,11 @@ Fedora 45 LiveCD（真实固件）：
 - **数据分区 FS 与 initrd 模块集相互独立**：GRUB 能读 exFAT 不代表发行版 initrd 能读；
   放 ISO 的分区类型要按目标族选择（Ubuntu 26.04 initrd 无 exfat）。
 
+## 多架构说明
+
+IA32/AARCH64 的 EFI（`BOOTIA32.EFI`/`BOOTAA64.EFI`）与各自 `udf.mod` 已编译并打入
+8MB `MBT.HPR`；三份 EFI 均已签名。**未做运行验证**，运行基线仍为 X64。
+
 ## 待办
 
 - Win11 完整安装需要 TPM 2.0（可装 `swtpm` 或用 LabConfig 绕过）；Win10 21H2 已验证进入部署
