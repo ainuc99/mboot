@@ -186,12 +186,17 @@ windows_boot():                    # 调用前：mboot_mode=windows，root=${vro
 
 **固件 LiveCD 契约（2026-12-19 实测）**：
 
-- BootUI 对 `bootmode livecd` + `vdtype iso` **固定从 ISO 所在卷**加载
-  `\EFI\MW\Helper\MultiOS.HPR`（`HelperBoot.c` / `MwBootLib.h`），菜单的 `helper`
-  字段在这条路径被覆盖；随后把 `vd.cfg` 写入该 helper ESP 的 `/grub/vd.cfg`。
-- 因此不改 BootUI 时，MBT.HPR 必须以 `MultiOS.HPR` 的名字放到 ISO 卷；若把 ISO 放
-  第二块盘，其 `vd.config` 不会进入 BootUI 菜单（本测试环境实测，卷不在 UI 列表），
-  需把 ISO/helper 放到引导盘的数据分区。
+- BootUI 对 `bootmode livecd` + `vdtype iso` **固定文件名**为
+  `\EFI\MW\Helper\MultiOS.HPR`，但菜单的 `helper` 字段决定**从哪个卷取该文件**：
+  不写 `helper` 时卷是固件自身 ESP；写 `helper "MultiOS.HPR"` 时卷是 ISO 所在卷。
+  随后 BootUI 把 `vd.cfg` 写入该 helper ESP 的 `/grub/vd.cfg`。
+- 因此不改 BootUI 时，MBT.HPR 必须以 `MultiOS.HPR` 的名字放到 ISO 卷，且菜单条目
+  必须写 `helper "MultiOS.HPR"`；若把 ISO 放第二块盘，其 `vd.config` 不会进入
+  BootUI 菜单（本测试环境实测，卷不在 UI 列表），需把 ISO/helper 放到引导盘的数据分区。
+- **静默 wimboot**：为不覆盖固件 BootUI 进度画面，使用本地 fork 的 wimboot
+  （v2.8.0 + MultiOS 4 patch，仅删除 `efi_main` 欢迎横幅；GPLv2+，源码随
+  `hpr/tools/wimboot-v2.8.0-1/`）。`embedded.cfg` 保持空文件：GRUB 会把嵌入配置中的
+  `#` 注释当命令，产生两条 `Unknown command '#'` 覆盖画面。
 
 ### 3.7 grub 期失败
 

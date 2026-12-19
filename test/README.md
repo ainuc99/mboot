@@ -110,8 +110,21 @@
   追加条目：
   `vdtype iso` / `ostype windows` / `bootmode livecd`。
 - 结果：固件菜单出现 “Windows 10 21H2 ISO (mboot)” → 加载辅助启动镜像 →
-  `wimboot v2.8.0` → Win10 安装程序语言页。
-  证据：`build/fw-iso-setup.png`、`build/serial-fw-iso.log`。
+  **静默 wimboot** → Win10 安装程序语言页。
+  静默版串口统计：`wimboot v2.8.0` = **0**、`Unknown command` = **0**；
+  证据：`build/serial-fw-iso.log`、`build/fw-silent-now2.png`。
+- 静默 wimboot 为本地 fork（v2.8.0 + MultiOS 4 patch，仅删 `efi_main` 欢迎横幅），
+  源码与重建脚本见 `hpr/tools/wimboot-v2.8.0-1/SILENT.md`。
+- `embedded.cfg` 置空：GRUB 会把嵌入配置里的 `#` 注释当命令，产生两条
+  `Unknown command '#'` 覆盖固件进度画面；清空后消失。
+
+Fedora 45 LiveCD（真实固件）：
+
+- p2 `vd.config` 的 Fedora 条目**必须写 `helper "MultiOS.HPR"`**。LiveCD 路径虽然把
+  文件名固定为 `MultiOS.HPR`，但 `helper` 字段决定从哪个卷取该文件：
+  不写时固件用 p1 ESP 的原版 MultiOS.HPR → Fedora 自己的 GRUB 2.13 shell；
+  写上后从 ISO 所在 p2 取 MBT.HPR → mboot 执行 Fedora 原生菜单 → LiveCD 桌面
+  （证据：`build/fw-fedora-live2.png`）。
 
 固件契约（实测 + 源码）：
 
