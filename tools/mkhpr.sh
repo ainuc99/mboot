@@ -1,7 +1,7 @@
 #!/bin/sh
 # Assemble MBT.HPR: GPT disk with a single FAT32 ESP holding mboot.efi,
-# /grub/{grub.cfg,vd.cfg,windows-iso.cfg}, /mboot/{initrd.cpio,version}.
-# Usage: mkhpr.sh <data-partuuid> <iso-filename> [out.hpr]
+# /grub/{grub.cfg,vd.cfg,windows-iso.cfg,grubenv}, /mboot/{initrd.cpio,version,tools/*}.
+# Usage: mkhpr.sh <data-partuuid> <iso-filename> [out.hpr] [debug] [ostype]
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BUILD="$ROOT/build"
@@ -9,6 +9,7 @@ PARTUUID=${1:?data partition PARTUUID}
 VDISK=${2:?ISO filename}
 OUT=${3:-$BUILD/MBT.HPR}
 DEBUG=${4:-0}
+OSTYPE=${5:-linux}
 ESP_MB=${ESP_MB:-96}
 HPR_MB=${HPR_MB:-160}
 
@@ -16,16 +17,26 @@ ESP="$BUILD/esp.img"
 rm -f "$ESP" "$OUT"
 truncate -s "${ESP_MB}M" "$ESP"
 mkfs.vfat -F 32 -n MBOOT "$ESP" >/dev/null
-mmd -i "$ESP" ::/EFI ::/EFI/BOOT ::/grub ::/mboot
+mmd -i "$ESP" ::/EFI ::/EFI/BOOT ::/grub ::/grub/x86_64-efi ::/mboot
+mmd -i "$ESP" ::/mboot/tools ::/mboot/tools/wimboot-v2.8.0-1 \
+    ::/mboot/tools/mountiso ::/mboot/tools/windows
 mcopy -i "$ESP" "$BUILD/mboot.efi" ::/EFI/BOOT/BOOTX64.EFI
+mcopy -i "$ESP" "$BUILD/grub/grub-core/udf.mod" ::/grub/x86_64-efi/udf.mod
 mcopy -i "$ESP" "$ROOT/hpr/grub/grub.cfg" ::/grub/grub.cfg
 mcopy -i "$ESP" "$ROOT/hpr/grub/windows-iso.cfg" ::/grub/windows-iso.cfg
+mcopy -i "$ESP" "$ROOT/hpr/grub/grubenv" ::/grub/grubenv
 mcopy -i "$ESP" "$BUILD/initrd.cpio" ::/mboot/initrd.cpio
 mcopy -i "$ESP" "$ROOT/hpr/mboot-initrd/mboot/version" ::/mboot/version
+mcopy -i "$ESP" "$ROOT/hpr/tools/wimboot-v2.8.0-1/wimboot.x86_64" \
+    ::/mboot/tools/wimboot-v2.8.0-1/wimboot.x86_64
+mcopy -i "$ESP" "$ROOT/hpr/tools/mountiso/mountiso64.exe" \
+    ::/mboot/tools/mountiso/mountiso64.exe
+mcopy -i "$ESP" "$ROOT/hpr/tools/windows/Winpeshl.ini" \
+    ::/mboot/tools/windows/Winpeshl.ini
 
 VD=$(mktemp)
-printf 'vdir=""\nvdisk="%s"\nvpartuuid="%s"\nvostype="linux"\n' \
-  "$VDISK" "$PARTUUID" > "$VD"
+printf 'vdir=""\nvdisk="%s"\nvpartuuid="%s"\nvostype="%s"\n' \
+  "$VDISK" "$PARTUUID" "$OSTYPE" > "$VD"
 if [ "$DEBUG" = "1" ]; then
   printf 'mboot_debug=1\n' >> "$VD"
 fi

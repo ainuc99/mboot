@@ -65,6 +65,28 @@
 日志留存：`build/serial-<name>.log`、`build/e2e-<name>.out`；失败用例另有
 `build/serial-e02.log`、`build/serial-e04.log`。
 
+## M4 Windows 路径结果（2026-12-19）
+
+| 项 | 结果 | 证据 |
+|----|------|------|
+| wimboot 引导 | **通过** | Win11 26H2 商业版/LTSC：`wimboot v2.8.0` → `Loading files...` → Windows 11 安装程序界面 |
+| mountiso 呈现 ISO | **通过**（LTSC 用例） | Setup 分区页能看到“磁盘 1 分区 2: MBOOTDATA 5.6GB”，即 ISO 所在介质 |
+| 继续安装 | 未继续 | Win11 要求 TPM 2.0；本轮不装 `swtpm`，停在兼容性检查（与 mboot 无关） |
+
+- 验收 ISO：`zh-cn_windows_11_business_editions_version_26h2_x64_dvd_74d48a06.iso`
+  （**根目录无 `autounattend.xml`**，SHA256 见 `ISO-MATRIX.md`）。
+- 双盘布局（Windows 用例必须）：
+  - disk 0：80GB 空白目标盘（Setup 自行分区/安装）；
+  - disk 1：helper + NTFS 数据分区放 ISO；QEMU `bootindex=0` 指向 disk 1。
+- **Windows ISO 的主树在 UDF**：ISO9660 视图只有 `readme.txt`；`udf` 作为
+  `/grub/x86_64-efi/udf.mod` 只在 Windows 分支 `insmod`，注册顺序在 iso9660 之前。
+- **带 `autounattend.xml` 的 ISO（两个 LTSC）会 `CLEAN disk 0` 并预分区**：单盘会
+  连 helper/ISO 分区一起删掉；双盘会预造 300MB EFI + 16MB MSR + 全盘 Windows 分区，
+  在分区页点“下一步”报“选择此分区进行安装时出错”。这类 ISO 只适合验证“能进 Setup”，
+  正常安装请用无 `autounattend.xml` 的 ISO，或保证目标盘与 ISO 盘分离。
+- 可视化：`-vga std -display gtk` 起窗口；长时运行需 `tmux` / `systemd --user`
+  脱离工具会话，否则会话结束会被 SIGTERM 杀掉。
+
 ## 实测要点（踩坑记录）
 
 - **cpio 必须含目录条目**：用 `find . -type f` 打包时缺少 `./mboot/`，内核解包后
@@ -82,6 +104,7 @@
 
 ## 待办
 
-- M4：Windows wimboot 路径
+- Windows 完整安装验证需要 TPM 2.0（可装 `swtpm` 或用 LabConfig 绕过；本轮未继续）
+- Windows 双盘用例脚本化（当前为手工两步：helper 盘 + 目标盘）
 - 路径含空格/引号（E08）与 Windows 组件缺失（E11）的失败用例
 - 真实固件（BootUI 选 ISO → vd.cfg）联调

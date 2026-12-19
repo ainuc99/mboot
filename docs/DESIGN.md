@@ -147,21 +147,42 @@ mboot_boot():
 
 ### 3.6 Windows 分支（`/grub/windows-iso.cfg`）
 
-保持现有实现语义（已生产验证）：
+Windows 安装介质的主文件树在 **UDF**（其 ISO9660 视图只有 `readme.txt` 等 stub），
+所以 `udf` 不内置于 `mboot.efi`，而是作为 `/grub/x86_64-efi/udf.mod` 随 HPR 发布；
+进入 Windows 分支后先 `insmod udf`（运行时注册，探测顺序在 iso9660 之前），再
+`loopback`。实测（2026-12-19，Win11 26H2）Setup 能列出 ISO 所在数据分区并进入安装界面
+（后续被 Win11 的 TPM 检查阻断，属环境门槛）。
 
 ```
-windows_boot():                    # 调用前：ctx.mode=windows，root=${vroot}（不切 (loop)）
-  iso_path="${vfile}"; export iso_path
+windows_boot():                    # 调用前：mboot_mode=windows，root=${vroot}，
+                                   # iso_path=${vfile}，helper_root 已导出
+  HELPER="(${helper_root})"
+  if ! insmod udf: fail(E11)
   if exists (loop): loopback -d loop
-  loopback loop "${iso_path}"        # 等价现有实现
-  save_env iso_path                  # mountiso 通过 grubenv 取 ISO 路径
-  linux  (${helper_root})/mboot/tools/wimboot-*/wimboot.x86_64 quiet
+  loopback loop "${iso_path}"; if not (loop): fail(E02)
+  if not -f (loop)/sources/boot.wim: fail(E11)
+  for f in ${HELPER}/mboot/tools/wimboot-v2.8.0-1/wimboot.x86_64 \
+           ${HELPER}/mboot/tools/mountiso/mountiso64.exe \
+           ${HELPER}/mboot/tools/windows/Winpeshl.ini \
+           ${HELPER}/grub/grubenv:
+      if not -f "${f}": fail(E11)
+  save_env iso_path                  # mountiso 通过 $prefix/grubenv 取 ISO 路径
+  linux ${HELPER}/mboot/tools/wimboot-v2.8.0-1/wimboot.x86_64 [quiet]
   initrd newc:boot.wim:(loop)/sources/boot.wim \
-         newc:mountIso.exe:(${helper_root})/mboot/tools/mountiso/mountiso64.exe \
-         newc:grubenv:(${helper_root})/grub/grubenv \
-         newc:Winpeshl.ini:(${helper_root})/mboot/tools/windows/Winpeshl.ini
+         newc:mountIso.exe:${HELPER}/mboot/tools/mountiso/mountiso64.exe \
+         newc:grubenv:${HELPER}/grub/grubenv \
+         newc:Winpeshl.ini:${HELPER}/mboot/tools/windows/Winpeshl.ini
   boot
 ```
+
+- `quiet` 仅在 `mboot_debug` 关闭时传入；调试时保留 wimboot 横幅（`wimboot v2.8.0`）。
+- `grubenv` 是 HPR 内的 1024B 模板（`/grub/grubenv`），`save_env` 写入后由
+  `newc:grubenv` 交给 WinPE 的 mountiso。
+- 该分支**不**经过 loopback 切根与 `linux` 参数追加（`mboot_mode=windows`）。
+- 测试/部署注意：带 `autounattend.xml` 的安装 ISO 会无条件 `CLEAN disk 0` 并预分区；
+  单盘（helper/ISO 与目标同在 disk 0）会把安装介质自己删掉，Windows 用例应使用
+  **目标盘在前（disk 0）+ helper/ISO 盘在后（disk 1）** 的双盘布局，或使用无
+  `autounattend.xml` 的 ISO。
 
 ### 3.7 grub 期失败
 
@@ -535,6 +556,7 @@ mboot_main():
 | 8 | `test/ISO-MATRIX.md` 建立与版本固定 | 首轮回归前 |
 | 9 | M1 端到端（Fedora/Arch/Ubuntu）已通过；结果与固定版本见 `test/ISO-MATRIX.md` | 已完成（2026-12-19） |
 | 10 | M2 收口：调试开关显式化、E02/E04 失败用例、三族回归矩阵 | 已完成（2026-12-19，见 `test/README.md`） |
+| 11 | M4 Windows：wimboot + mountiso 进入 Setup（Win11 26H2，无 autounattend），ISO 分区可见；TPM 阻断继续安装 | 已完成（2026-12-19，见 `test/README.md`） |
 
 ## 附录 A：参数键汇总
 

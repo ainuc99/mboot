@@ -1,17 +1,19 @@
-# mboot 验收 ISO 矩阵（M1/M2，2026-12-19）
+# mboot 验收 ISO 矩阵（M1/M2/M4，2026-12-19）
 
 | 族 | ISO（固定版本） | SHA256 | 数据分区 | 结果 | 备注 |
 |----|-----------------|--------|----------|------|------|
 | dracut | Fedora-Workstation-Live-45-1.4.x86_64.iso | `68338c6bfe4f0d64151f2e47efe9f44a8855ad05b460e56b844fb3fa2c9a3beb` | FAT32 | pass | dmsquash 消费 `/dev/loop7` |
 | archiso | archlinux-2026.11.01-x86_64.iso | `01bcdcf01af2f7d58f2794899c834770d25c9bfc945bd092b32bb66672a4a216` | FAT32 | pass | 仅 `loopback.cfg` |
 | casper | ubuntu-26.04.1-desktop-amd64.iso | `601e30fbf5d97759367c632e2c33630665039b7e2158fd068403da3ccf1bda1f` | ext4 | pass | `-O ^64bit,^metadata_csum -m 0` |
+| Windows (wimboot) | zh-cn_windows_11_business_editions_version_26h2_x64_dvd_74d48a06.iso | `63fc3d2497f891d64946cb1e9a50c87fe24c605984712391c3441e2f78bc0eb5` | NTFS | boot-to-setup | 无 `autounattend.xml`；双盘（目标盘 disk 0 + helper/ISO disk 1）；TPM 检查阻断继续安装（ISO 可见性由 LTSC 用例分区页证实） |
 
 说明：
 
-- 测试载体为 `test/run-e2e.sh` 生成的单盘（p1 ESP + p2 数据分区），OVMF 直接引导；
+- Linux 测试载体为 `test/run-e2e.sh` 生成的单盘（p1 ESP + p2 数据分区），OVMF 直接引导；
   不涉及 `/dev/sdd` 与 `/mwvm` 资产。
+- Windows 测试必须双盘：目标盘在前（Windows 的 disk 0），helper/ISO 盘在后；带
+  `autounattend.xml` 的 ISO 会 `CLEAN disk 0`，单盘会把 ISO 分区一起删掉。
 - 换 ISO 版本时先更新本表，再跑回归。
-- Windows 10/11 ISO 的 wimboot 路径在 M4 接入后补充本表。
 
 ## 回归记录
 
@@ -20,3 +22,4 @@
 | 2026-12-19 | M1 端到端 | `test/run-e2e.sh <iso> fat\|ext4` | 三族 pass |
 | 2026-12-19 | M2 三族矩阵 | `test/run-matrix.sh all` | Fedora/Arch/Ubuntu 均 PASS |
 | 2026-12-19 | M2 失败用例 | `test/run-fail.sh e02`；`test/run-fail.sh e04` | E02/E04 断言通过（均停住等回车） |
+| 2026-12-19 | M4 Windows | 双盘手工用例（Win11 26H2 无 autounattend） | 进入 Setup；ISO 分区可见；TPM 阻断继续 |

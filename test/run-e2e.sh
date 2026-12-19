@@ -17,6 +17,7 @@ sgdisk -Z "$IMG" >/dev/null
 case "$FS" in
   ext4) PT=8300 ;;
   exfat) PT=0700 ;;
+  ntfs) PT=0700 ;;
   *) PT=0c00 ;;
 esac
 sgdisk -n 1:2048:+100M -t 1:EF00 -c 1:MBOOT \
@@ -26,11 +27,13 @@ LOOP=$(sudo -n losetup --find --show -P "$IMG")
 P2UUID=$(sudo -n blkid -s PARTUUID -o value "${LOOP}p2")
 
 "$ROOT/tools/build.sh"
-"$ROOT/tools/mkhpr.sh" "$P2UUID" "$(basename "$ISO")" "$BUILD/MBT.HPR" "${MBOOT_DEBUG:-1}"
+"$ROOT/tools/mkhpr.sh" "$P2UUID" "$(basename "$ISO")" "$BUILD/MBT.HPR" \
+  "${MBOOT_DEBUG:-1}" "${MBOOT_OSTYPE:-linux}"
 sudo -n dd if="$BUILD/esp.img" of="${LOOP}p1" bs=512 conv=notrunc status=none
 case "$FS" in
   ext4) sudo -n mkfs.ext4 -q -F -m 0 -O ^64bit,^metadata_csum,^metadata_csum_seed "${LOOP}p2" ;;
   exfat) sudo -n mkfs.exfat -n MBOOTDATA "${LOOP}p2" >/dev/null ;;
+  ntfs) sudo -n mkfs.ntfs -F -Q -L MBOOTDATA "${LOOP}p2" >/dev/null ;;
   *) sudo -n mkfs.vfat -F 32 -n MBOOTDATA "${LOOP}p2" >/dev/null ;;
 esac
 sudo -n mkdir -p /mnt/mboot-data

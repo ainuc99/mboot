@@ -76,7 +76,8 @@
 | `EFI/BOOT/BOOTX64.EFI` | `mboot.efi` | 定制 grub2 构建产物（内嵌自制模块） |
 | `/grub/grub.cfg` | mboot 入口配置 | 定位 ISO、loopback、执行 ISO 配置、Windows 分支 |
 | `/grub/vd.cfg` | 固件动态生成 | 通讯通道（`vdir`/`vdisk`/`vpartuuid`/`vostype`）；不持久化，随内存盘本次启动后销毁 |
-| `/grub/grubenv` | grubenv | 现有 Windows 路径使用 |
+| `/grub/grubenv` | grubenv | Windows 路径使用（`save_env iso_path`，mountiso 读取） |
+| `/grub/x86_64-efi/udf.mod` | 运行时模块 | Windows 安装介质主树在 UDF；仅在 Windows 分支 `insmod udf` |
 | `/grub/family.cfg` | 构建 | 族识别路径表与 loopback 例外表（§3.4/§3.5） |
 | `/mboot/initrd.cpio` | 注入载荷 | `/mboot/init`（rdinit 包装器）+ 公共脚本（§5） |
 | `/mboot/version` | 构建 | 载荷协议版本标记 |
@@ -131,15 +132,24 @@
 ### 3.2 Windows ISO
 
 1~2 同 §3.1；**不执行第 3 步的 loopback/切根**：设置 `root=${vroot}`、`iso_path="${vfile}"`
-后进入 Windows 分支（loopback 由 `windows-iso.cfg` 自己完成，等价现有实现）。
-3. 执行 Windows 流程（等价现有 `Support/LiveCD/windows-iso.cfg`）：
-   - `linux /mboot/tools/wimboot.x86_64`；
+后进入 Windows 分支（loopback 由 `windows-iso.cfg` 自己完成）。
+3. Windows 安装介质的主文件树在 **UDF**（ISO9660 视图只有 `readme.txt` 等 stub）：
+   `udf` 不内置于 `mboot.efi`，而是作为 `/grub/x86_64-efi/udf.mod` 随 HPR 发布；
+   进入 Windows 分支先 `insmod udf`（运行时注册，探测顺序在 iso9660 之前），再 `loopback`。
+4. 执行 Windows 流程（等价现有 `Support/LiveCD/windows-iso.cfg`）：
+   - `linux /mboot/tools/wimboot-v2.8.0-1/wimboot.x86_64`（调试时保留 wimboot 横幅）；
    - `initrd newc:boot.wim:(loop)/sources/boot.wim
      newc:mountIso.exe:/mboot/tools/mountiso/mountiso64.exe
      newc:grubenv:/grub/grubenv
      newc:Winpeshl.ini:/mboot/tools/windows/Winpeshl.ini`；
    - `boot`。
-4. WinPE 启动，`mountiso` 将 ISO 呈现给安装器，进入 Windows 安装流程。
+5. WinPE 启动，`mountiso` 将 ISO 呈现给安装器，进入 Windows 安装流程。
+
+> **测试/部署注意**：带 `autounattend.xml` 的安装 ISO 会无条件 `CLEAN disk 0` 并预分区。
+> 单盘布局（helper/ISO 与目标同在 disk 0）会把安装介质自己删掉；Windows 用例应使用
+> **目标盘在前（disk 0）+ helper/ISO 盘在后（disk 1）** 的双盘布局，或使用无
+> `autounattend.xml` 的 ISO。实测 Win11 可正常进入 Setup；LTSC 用例的分区页能看到 ISO
+> 所在分区（`MBOOTDATA`）。Win11 的 TPM 检查属于环境门槛，与 mboot 无关。
 
 ### 3.3 失败路径
 
