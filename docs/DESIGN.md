@@ -559,15 +559,15 @@ mboot_main():
 | # | 事项 | 验证方式 |
 |---|------|----------|
 | 1 | dracut/archiso 参数 last-wins 与固定 loop7 | **已实测**：dracut/arch getarg last-wins；Ubuntu `/dev/loop0..7` 存在 |
-| 1a | 载荷前置顺序 × 压缩 initrd（zstd/gzip）内核解包兼容 | 构造用例 + 三族实测 |
+| 1a | 载荷前置顺序 × 压缩 initrd（zstd/gzip）内核解包兼容 | 已实测（Fedora/Ubuntu/Arch，前置 cpio） |
 | 1b | `fs_uuid` 为空分区按文件扫描兜底 | 构造用例 |
 | 2 | `rdinit` 覆盖行为（ISO 配置自带 `rdinit=` 时）与设备等待窗口 | 三族 QEMU 用例 |
-| 3 | loop 索引可用性（Fedora/Arch 实机确认 loop0..7） | 三族 QEMU 用例（Ubuntu 已实测） |
+| 3 | loop 索引可用性（Fedora/Arch 实机确认 loop0..7） | 已完成（三族 QEMU，loop7） |
 | 4 | 挂载时 udev 未就绪（by-uuid 不存在）的 blkid 回退 | 早阶段用例 |
-| 5 | 路径含空格/引号的固件侧约束 | 构造用例 |
-| 6 | 例外表（loopback.cfg）触发条件 | 逐族菜单入口实测 |
-| 7 | Windows 组件路径迁移后的 wimboot 行为 | Win10/11 QEMU |
-| 8 | `test/ISO-MATRIX.md` 建立与版本固定 | 首轮回归前 |
+| 5 | 路径含空格/引号的固件侧约束 | 部分（空格已测；引号分支未测） |
+| 6 | 例外表（loopback.cfg）触发条件 | 已完成（Arch 仅 loopback.cfg） |
+| 7 | Windows 组件路径迁移后的 wimboot 行为 | 已完成（Win10 部署 / Win11 Setup） |
+| 8 | `test/ISO-MATRIX.md` 建立与版本固定 | 已完成（2026-12-19） |
 | 9 | M1 端到端（Fedora/Arch/Ubuntu）已通过；结果与固定版本见 `test/ISO-MATRIX.md` | 已完成（2026-12-19） |
 | 10 | M2 收口：调试开关显式化、E02/E04 失败用例、三族回归矩阵 | 已完成（2026-12-19，见 `test/README.md`） |
 | 11 | M4 Windows：wimboot + mountiso 进入 Setup（Win11 26H2）；Win10 21H2 越过分区选择进入文件复制（40% 后停止，后续为 Windows 自身流程） | 已完成（2026-12-19，见 `test/README.md`） |
