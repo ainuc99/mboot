@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 
 rm -rf build-src
 mkdir build-src
-tar -xzf wimboot-v2.8.0-silent-src.tar.gz -C build-src
+cp -a source/. build-src/
 make -C build-src/src clean >/dev/null 2>&1 || true
 make -C build-src/src wimboot.x86_64.unsigned
 cp build-src/src/wimboot.x86_64.unsigned wimboot.x86_64

@@ -11,7 +11,7 @@ does not overwrite the Multiware BootUI progress screen.
   `quiet` cannot suppress it: the banner is printed before the command line
   (including `quiet`) is parsed.
 - License: GPLv2-or-later (upstream copyright); the complete modified source is
-  included as `wimboot-v2.8.0-silent-src.tar.gz` for GPL compliance.
+  kept in `source/` for GPL compliance and future edits.
 - Binary SHA256: see `sha256sum wimboot.x86_64` after building (recorded in
   `hpr/tools/README.md`).
 
@@ -23,7 +23,7 @@ cd hpr/tools/wimboot-v2.8.0-1
 ```
 
 Requires `make`, `gcc`, `ld`, `ar`, `objcopy` (same as upstream wimboot build).
-The script extracts the bundled source, builds
+The script copies `source/` to `build-src/`, builds
 `src/wimboot.x86_64.unsigned`, and copies it to `wimboot.x86_64`.
 
 ## Verification
