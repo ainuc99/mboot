@@ -556,7 +556,7 @@ mboot_main():
 | 8 | `test/ISO-MATRIX.md` 建立与版本固定 | 首轮回归前 |
 | 9 | M1 端到端（Fedora/Arch/Ubuntu）已通过；结果与固定版本见 `test/ISO-MATRIX.md` | 已完成（2026-12-19） |
 | 10 | M2 收口：调试开关显式化、E02/E04 失败用例、三族回归矩阵 | 已完成（2026-12-19，见 `test/README.md`） |
-| 11 | M4 Windows：wimboot + mountiso 进入 Setup（Win11 26H2，无 autounattend），ISO 分区可见；TPM 阻断继续安装 | 已完成（2026-12-19，见 `test/README.md`） |
+| 11 | M4 Windows：wimboot + mountiso 进入 Setup（Win11 26H2）；Win10 21H2 越过分区选择进入文件复制（40% 后停止，后续为 Windows 自身流程） | 已完成（2026-12-19，见 `test/README.md`） |
 
 ## 附录 A：参数键汇总
 

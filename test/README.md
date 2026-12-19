@@ -77,10 +77,14 @@
 |----|------|------|
 | wimboot 引导 | **通过** | Win11 26H2 商业版/LTSC：`wimboot v2.8.0` → `Loading files...` → Windows 11 安装程序界面 |
 | mountiso 呈现 ISO | **通过**（LTSC 用例） | Setup 分区页能看到“磁盘 1 分区 2: MBOOTDATA 5.6GB”，即 ISO 所在介质 |
-| 继续安装 | 未继续 | Win11 要求 TPM 2.0；本轮不装 `swtpm`，停在兼容性检查（与 mboot 无关） |
+| 实际部署 | **通过（Win10 21H2）** | 越过选择分区，进入“正在准备要安装的文件”，文件复制到 40%（截图 `build/win10-final.png`） |
+| Win11 继续安装 | 未继续 | Win11 要求 TPM 2.0；本轮不装 `swtpm`，停在兼容性检查（与 mboot 无关） |
 
 - 验收 ISO：`zh-cn_windows_11_business_editions_version_26h2_x64_dvd_74d48a06.iso`
   （**根目录无 `autounattend.xml`**，SHA256 见 `ISO-MATRIX.md`）。
+- Win10 部署 ISO：`zh-cn_windows_10_consumer_editions_version_21h2_updated_sep_2022_x64_dvd_7583ae16.iso`
+  （无 `autounattend.xml`）；双盘实测进入实际安装，文件复制到 40% 后按用户要求停止，
+  后续属于 Windows 自身安装流程、与引导无关。
 - 双盘布局（Windows 用例必须）：
   - disk 0：80GB 空白目标盘（Setup 自行分区/安装）；
   - disk 1：helper + NTFS 数据分区放 ISO；QEMU `bootindex=0` 指向 disk 1。
@@ -113,6 +117,6 @@
 
 ## 待办
 
-- Windows 完整安装验证需要 TPM 2.0（可装 `swtpm` 或用 LabConfig 绕过；本轮未继续）
-- 路径含空格/引号（E08）与 Windows 组件缺失（E11）的失败用例
+- Win11 完整安装需要 TPM 2.0（可装 `swtpm` 或用 LabConfig 绕过）；Win10 21H2 已验证进入部署
 - 真实固件（BootUI 选 ISO → vd.cfg）联调
+- `MBT.HPR` 发布签名与 wimboot/mountiso 许可证复核

@@ -6,6 +6,7 @@
 | archiso | archlinux-2026.11.01-x86_64.iso | `01bcdcf01af2f7d58f2794899c834770d25c9bfc945bd092b32bb66672a4a216` | FAT32 | pass | 仅 `loopback.cfg` |
 | casper | ubuntu-26.04.1-desktop-amd64.iso | `601e30fbf5d97759367c632e2c33630665039b7e2158fd068403da3ccf1bda1f` | ext4 | pass | `-O ^64bit,^metadata_csum -m 0` |
 | Windows (wimboot) | zh-cn_windows_11_business_editions_version_26h2_x64_dvd_74d48a06.iso | `63fc3d2497f891d64946cb1e9a50c87fe24c605984712391c3441e2f78bc0eb5` | NTFS | boot-to-setup | 无 `autounattend.xml`；双盘（目标盘 disk 0 + helper/ISO disk 1）；TPM 检查阻断继续安装（ISO 可见性由 LTSC 用例分区页证实） |
+| Windows 10 (wimboot) | zh-cn_windows_10_consumer_editions_version_21h2_updated_sep_2022_x64_dvd_7583ae16.iso | `4a04679e31beb16d624216af1fb74ab718590edf4a5591c1f95431e4c47a374a` | NTFS | deploy-started | 无 `autounattend.xml`；双盘；越过分区选择，文件复制到 40% 后手动停止（后续为 Windows 自身安装流程） |
 
 说明：
 
@@ -26,3 +27,4 @@
 | 2026-12-19 | M4 E08 用例 | `test/run-fail.sh e08`；随后 `e02` 回归 | 均 PASS（空格路径/缺 ISO 均停住） |
 | 2026-12-19 | M4 Windows | 双盘手工用例（Win11 26H2 无 autounattend） | 进入 Setup；ISO 分区可见；TPM 阻断继续 |
 | 2026-12-19 | M4 Windows 脚本 | `HELPER_IMG=build/helper-win11b.img test/run-win.sh` | PASS；120s 截图为语言选择页 |
+| 2026-12-19 | M4 Win10 部署 | 双盘手工（disk0 80G + disk1 `helper-win10.img`） | wimboot → Setup → 越过分区选择，文件复制 40%（截图 `build/win10-final.png`） |
