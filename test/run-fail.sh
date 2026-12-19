@@ -1,8 +1,10 @@
 #!/bin/sh
-# M2 failure cases (R3: report, stop, wait for key; no auto-reboot).
-# Usage: run-fail.sh [e02|e04]   (default e02)
+# M2/M4 failure cases (R3: report, stop, wait for key; no auto-reboot).
+# Usage: run-fail.sh [e02|e04|e11]   (default e02)
 #   e02: empty data partition + vdisk="missing.iso" -> GRUB E02, stays waiting
 #   e04: Ubuntu ISO on exFAT (initrd has no exfat module) -> wrapper E04
+#   e11: Windows helper without wimboot.x86_64 -> GRUB E11, stays waiting
+# Env: HELPER_IMG=... for e11 (default build/helper-win11b.img)
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BUILD="$ROOT/build"
@@ -57,8 +59,56 @@ e04)
   [ "$rc" = 0 ] || { echo "FAIL e04 (run-e2e rc=$rc)"; exit "$rc"; }
   echo "PASS e04"
   ;;
+e11)
+  HELPER=${HELPER_IMG:-$BUILD/helper-win11b.img}
+  [ -f "$HELPER" ] || {
+    echo "missing helper image: $HELPER (run test/run-win.sh first)" >&2
+    exit 2
+  }
+  P1="$BUILD/helper-e11-p1.img"
+  MOD="$BUILD/helper-e11-p1.mod"
+  LOOP=$(sudo -n losetup --find --show -P "$HELPER")
+  sudo -n dd if="${LOOP}p1" of="$P1" bs=512 status=none
+  sudo -n losetup -d "$LOOP"
+  cp "$P1" "$MOD"
+  mdel -i "$MOD" ::/mboot/tools/wimboot-v2.8.0-1/wimboot.x86_64
+  LOOP=$(sudo -n losetup --find --show -P "$HELPER")
+  sudo -n dd if="$MOD" of="${LOOP}p1" bs=512 conv=notrunc status=none
+  sudo -n losetup -d "$LOOP"
+
+  restore() {
+    LOOP=$(sudo -n losetup --find --show -P "$HELPER")
+    sudo -n dd if="$P1" of="${LOOP}p1" bs=512 conv=notrunc status=none
+    sudo -n losetup -d "$LOOP"
+  }
+  trap restore EXIT
+
+  VARS="$BUILD/OVMF_VARS.fd"
+  cp /usr/share/OVMF/OVMF_VARS.fd "$VARS"
+  chmod u+w "$VARS"
+  rm -f "$BUILD/serial-e11.log"
+  rc=0
+  timeout 60 qemu-system-x86_64 -machine q35 -m 2048 -smp 2 \
+    -accel kvm -cpu host,-vmx \
+    -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd \
+    -drive if=pflash,format=raw,file="$VARS" \
+    -drive if=none,id=helper,format=raw,file="$HELPER" \
+    -device ide-hd,drive=helper,bootindex=0 \
+    -display none -serial file:"$BUILD/serial-e11.log" -no-reboot || rc=$?
+
+  echo "--- E11 failure output ---"
+  grep -aE "mboot: fail|press Enter" "$BUILD/serial-e11.log" | tail -5 || true
+  grep -aq "fail code=E11" "$BUILD/serial-e11.log"
+  grep -aq "wimboot.x86_64" "$BUILD/serial-e11.log"
+  grep -aq "press Enter to reboot" "$BUILD/serial-e11.log"
+  ! grep -aq "Unknown command" "$BUILD/serial-e11.log"
+  [ "$rc" = "124" ] || { echo "FAIL e11: qemu exited rc=$rc (auto-reboot?)"; exit 1; }
+  restore
+  trap - EXIT
+  echo "PASS e11"
+  ;;
 *)
-  echo "usage: $0 [e02|e04]" >&2
+  echo "usage: $0 [e02|e04|e11]" >&2
   exit 2
   ;;
 esac

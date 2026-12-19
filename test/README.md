@@ -42,12 +42,15 @@
 |------|------|------|------|
 | E02 | 空数据分区 + `vdisk="missing.iso"`（GRUB 层） | `fail code=E02`、`press Enter to reboot`、无 `Unknown command`、超时前未退出（未自动重启） | **pass** |
 | E04 | Ubuntu ISO 放 exFAT 分区（包装器层，initrd 无 exfat 模块） | `fail code=E04`（`mount exfat on /dev/sda2 failed`） | **pass** |
+| E11 | helper 的 p1 删除 `wimboot.x86_64`（GRUB 层，用例可恢复） | `fail code=E11` + `wimboot.x86_64`、`press Enter`、超时未退出 | **pass** |
 
 - 两级失败入口都按 R3 停住等待回车，读不到输入就一直等，**不自动重启、不循环**：
   - GRUB 层 `mboot_fail`（`read -s` + `reboot`；依赖 mkimage 的 `read` 模块）；
   - 包装器 `mboot_fail`（`read < /dev/console` 阻塞等待 + `reboot -f`）。
 - E02 用 `-no-reboot` 运行：若脚本自动重启，QEMU 会提前退出；实测被 `timeout` 杀掉
   （rc=124），证明停在等待状态。
+- E11 需要现成 Windows helper（默认 `build/helper-win11b.img`）；用例会临时删除
+  helper p1 的 `wimboot.x86_64`，结束时从备份恢复（`trap` 保证异常也恢复）。
 - E04 走 `mboot_mount_source` 的挂载失败路径：blkid 识别出 `exfat`，但包装器内
   `modprobe/insmod exfat` 均失败 → 报 E04 并停住。GRUB 侧（mboot.efi 内置 exfat）
   能正常读取该分区，两者模块集独立。
