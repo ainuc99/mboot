@@ -10,8 +10,9 @@ VDISK=${2:?ISO filename}
 OUT=${3:-$BUILD/MBT.HPR}
 DEBUG=${4:-0}
 OSTYPE=${5:-linux}
-ESP_MB=${ESP_MB:-96}
-HPR_MB=${HPR_MB:-160}
+ESP_MB=${ESP_MB:-7}
+HPR_MB=${HPR_MB:-8}
+ESP_START=${ESP_START:-128}
 MBOOT_EFI=${MBOOT_EFI:-$BUILD/mboot.efi}
 
 [ -f "$MBOOT_EFI" ] || { echo "missing mboot EFI: $MBOOT_EFI" >&2; exit 1; }
@@ -19,7 +20,13 @@ MBOOT_EFI=${MBOOT_EFI:-$BUILD/mboot.efi}
 ESP="$BUILD/esp.img"
 rm -f "$ESP" "$OUT"
 truncate -s "${ESP_MB}M" "$ESP"
-mkfs.vfat -F 32 -n MBOOT "$ESP" >/dev/null
+if [ "$ESP_MB" -ge 32 ]; then
+  FAT_OPTS="-F 32"
+else
+  # 小 ESP（约 7MB）：FAT16 + 1KB 簇，避免默认簇导致簇数不足 4085
+  FAT_OPTS="-F 16 -s 2"
+fi
+mkfs.vfat $FAT_OPTS -n MBOOT "$ESP" >/dev/null
 mmd -i "$ESP" ::/EFI ::/EFI/BOOT ::/grub ::/grub/x86_64-efi ::/mboot
 mmd -i "$ESP" ::/mboot/tools ::/mboot/tools/wimboot-v2.8.0-1 \
     ::/mboot/tools/mountiso ::/mboot/tools/windows
@@ -48,7 +55,7 @@ rm -f "$VD"
 
 truncate -s "${HPR_MB}M" "$OUT"
 sgdisk -Z "$OUT" >/dev/null
-sgdisk -n 1:2048:0 -t 1:EF00 -c 1:MBOOT "$OUT" >/dev/null
-dd if="$ESP" of="$OUT" bs=512 seek=2048 conv=notrunc status=none
+sgdisk -a 1 -n 1:${ESP_START}:0 -t 1:EF00 -c 1:MBOOT "$OUT" >/dev/null
+dd if="$ESP" of="$OUT" bs=512 seek=${ESP_START} conv=notrunc status=none
 sync
 echo "built: $OUT (vdisk=$VDISK partuuid=$PARTUUID)"

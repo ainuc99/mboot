@@ -20,6 +20,12 @@ MBOOT_DB_CERT=/path/to/mw-db.crt \
 - 第 5 参 `ostype` 为占位，固件按菜单条目覆盖；Linux/Windows 发布可用同一 HPR。
 - 签名失败、或 HPR 内 ESP 的 `BOOTX64.EFI` 校验失败时脚本会退出非 0。
 
+## 默认尺寸（约 8MB）
+
+`mkhpr.sh` 默认 `ESP_MB=7`、`HPR_MB=8`、`ESP_START=128`，小 ESP 用
+**FAT16 + 1KB 簇**（与 `WIN.HPR` 同量级，避免 160MB 空包）；需要更大 ESP 时用同名
+环境变量覆盖。8MB 包已在真实固件中启动到 Win10 Setup 验证。
+
 ## 可选：装入发布模板
 
 ```sh
