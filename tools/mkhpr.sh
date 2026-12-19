@@ -12,6 +12,9 @@ DEBUG=${4:-0}
 OSTYPE=${5:-linux}
 ESP_MB=${ESP_MB:-96}
 HPR_MB=${HPR_MB:-160}
+MBOOT_EFI=${MBOOT_EFI:-$BUILD/mboot.efi}
+
+[ -f "$MBOOT_EFI" ] || { echo "missing mboot EFI: $MBOOT_EFI" >&2; exit 1; }
 
 ESP="$BUILD/esp.img"
 rm -f "$ESP" "$OUT"
@@ -20,7 +23,7 @@ mkfs.vfat -F 32 -n MBOOT "$ESP" >/dev/null
 mmd -i "$ESP" ::/EFI ::/EFI/BOOT ::/grub ::/grub/x86_64-efi ::/mboot
 mmd -i "$ESP" ::/mboot/tools ::/mboot/tools/wimboot-v2.8.0-1 \
     ::/mboot/tools/mountiso ::/mboot/tools/windows
-mcopy -i "$ESP" "$BUILD/mboot.efi" ::/EFI/BOOT/BOOTX64.EFI
+mcopy -i "$ESP" "$MBOOT_EFI" ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i "$ESP" "$BUILD/grub/grub-core/udf.mod" ::/grub/x86_64-efi/udf.mod
 mcopy -i "$ESP" "$ROOT/hpr/grub/grub.cfg" ::/grub/grub.cfg
 mcopy -i "$ESP" "$ROOT/hpr/grub/windows-iso.cfg" ::/grub/windows-iso.cfg
