@@ -1,7 +1,8 @@
 # mboot 架构设计
 
-- 版本：v0.2（2026-12-19）
-- 状态：初稿（基于 [README](../README.md) 的需求定案、Q1~Q9 方向性决议与 R1~R8 复核决议）
+- 版本：v0.3（2026-12-19）
+- 状态：初稿（基于 [README](../README.md) 的需求定案、Q1~Q9 方向性决议、R1~R8 复核决议
+  与 A1~C7 设计复核修订）
 - 范围：本文描述 mboot 的系统结构、引导流程、定制 grub2 改造面、注入载荷、集成契约与验收口径
 
 ## 1. 范围与目标
@@ -10,8 +11,8 @@
 
 1. **Windows ISO 启动**：从云固件菜单启动 Windows 安装 ISO，进入安装流程（wimboot 路径）。
 2. **Linux ISO 启动**：启动 Linux Live ISO，进入发行版 LiveCD 体验（loop/dm 注入路径）。
-3. **归一化启动**：initrd 运行期零 per-ISO 定制；体系差异收敛在 helper 的 `linux` /
-   `initrd` 命令追加层，不依赖 findiso / fromiso 之类非原生补丁机制。
+3. **归一化启动**：initrd 运行期零 per-ISO 定制；体系差异收敛在 helper 的命令改造层
+   （`linux` 参数追加 / `initrd` 载荷前置），不依赖 findiso / fromiso 之类非原生补丁机制。
 4. **光驱等价体验**：透出 ISO 原生菜单与超时逻辑，ISO 提供的各菜单入口按原生行为执行，
    用户使用上无感差异。
 
@@ -27,14 +28,16 @@
   多条目各自选择 ISO 实现，与 `vd.cfg` 单实例不冲突。
 - **不改动 BootUI / 固件协议**：通讯契约沿用现有 `vd.cfg` 字段（硬约束）。
 - **首版仅 X64**：只构建 `x86_64-efi` 的 `MBT.HPR`；IA32 / AARCH64 后续按需扩展。
+- **只支持内核可见的真实存储**：ISO 所在分区必须由目标内核自带驱动识别（AHCI/NVMe/
+  USB/SATA 等）；位于固件虚拟盘（VHDX 容器）内的 ISO 首版不支持（目标内核无驱动）。
 
 ### 1.3 设计原则
 
 - **配置不动、解析不变、执行追加**：ISO 配置由 GRUB 原生解析器原样执行；差异仅在
-  `linux` / `initrd` 命令执行层追加。
+  `linux` / `initrd` 命令执行层（参数追加、载荷前置）。
 - **注入物随 helper 交付**：定制 initrd 与 Windows 侧工具（wimboot、mountiso 等）全部
   预置在 helper 镜像内，引导时动态加载，不做 per-ISO 打包。
-- **差异单点收敛**：per-ISO 差异只存在于命令追加层与注入载荷，其余组件与 ISO 无关。
+- **差异单点收敛**：per-ISO 差异只存在于命令改造层与注入载荷，其余组件与 ISO 无关。
 - **光驱等价为验收口径**：不是"能启动"，而是"ISO 提供的引导功能都能正常"。
 
 ## 2. 系统上下文
@@ -42,7 +45,7 @@
 ### 2.1 部署拓扑
 
 ```
-┌───────────────┐  vd.config 条目         ┌───────────────────────────────────┐
+┌───────────────┐  菜单条目               ┌───────────────────────────────────┐
 │    云固件      │──────────────────────→│ helper 镜像 MBT.HPR（加载为内存盘） │
 │    BootUI     │  写 /grub/vd.cfg        │  EFI/BOOT/BOOTX64.EFI = mboot.efi  │
 └───────────────┘  链式启动              │  /grub/grub.cfg   /grub/vd.cfg    │
@@ -53,7 +56,7 @@
                                           ┌───────────────────────────────────┐
                                           │ ISO 内 grub 配置（原生解析执行）    │
                                           │  linux  → 参数追加                 │
-                                          │  initrd → 追加 helper 注入载荷     │
+                                          │  initrd → 前置 helper 注入载荷     │
                                           └───────────────┬───────────────────┘
                                                           ▼
                                           ┌───────────────────────────────────┐
@@ -71,7 +74,9 @@
 | `/grub/grub.cfg` | mboot 入口配置 | 定位 ISO、loopback、执行 ISO 配置、Windows 分支 |
 | `/grub/vd.cfg` | 固件动态生成 | 通讯通道（`vdir`/`vdisk`/`vpartuuid`/`vostype`）；不持久化，随内存盘本次启动后销毁 |
 | `/grub/grubenv` | grubenv | 现有 Windows 路径使用 |
+| `/grub/family.cfg` | 构建 | 族识别路径表与 loopback 例外表（§3.4/§3.5） |
 | `/mboot/initrd.cpio` | 注入载荷 | 三体系挂点脚本 + 公共脚本（§5） |
+| `/mboot/version` | 构建 | 载荷协议版本标记 |
 | `/mboot/tools/` | wimboot、mountiso、`Winpeshl.ini` 等 | Windows 路径组件 |
 
 > 镜像为 GPT 磁盘镜像（与现有 `WIN.HPR` / `MultiOS.HPR` 同形态），命名 `MBT.HPR`；
@@ -84,8 +89,8 @@
 |------|------|
 | 云固件（BootUI） | 按条目加载 helper 到内存盘；写 `vd.cfg`；链式启动。**零改动** |
 | `mboot.efi`（定制 grub2） | 定位 ISO；原生执行 ISO 配置；命令层追加；菜单透出 |
-| grub 自制模块 | cpio 检测、squashfs(zstd) 自提（§4.3） |
-| 注入载荷（initrd.cpio） | 运行时检测 loop/dm、设备化、（v1.x）设备别名、兜底参数启用 |
+| grub 自制模块（v1.x） | cpio 检测、squashfs(zstd) 自提（§4.3） |
+| 注入载荷（initrd.cpio） | 运行时检测 loop/dm、设备化、（v1.x）设备别名 |
 | ISO 原生 initrd | 发行版本体流程（挂载 live 根、启动桌面/安装器），不被替换 |
 
 ## 3. 引导流程
@@ -106,26 +111,29 @@
    例外改用 ISO 的 `loopback.cfg`（例外清单登记于 §8）。
 5. ISO 原生菜单与超时逻辑原样呈现（不干预、不强制默认项）。
 6. 用户选择菜单项后：
-   - `linux` / `linuxefi`：保留原参数，末尾**追加** mboot 通用参数块（§4.2）与按需的
-     族兜底参数（§5.4）；同名参数去重、幂等，不覆盖原值；
-   - `initrd` / `initrdefi`：保留原 initrd 文件序列，末尾**追加** helper 注入载荷
-     （cpio 串联；后入的同名文件覆盖先入者）。
+   - `linux` / `linuxefi`：保留原参数，**追加** mboot 通用参数块（§4.2）与按需的
+     族兜底参数（§5.4）；若参数串含 `---`，插在 `---` 之前；同名参数去重、幂等；
+   - `initrd` / `initrdefi`：**前置** helper 注入载荷，原 initrd 文件序列保持在后
+     （cpio 串联；"未压缩 cpio 在前、压缩 initrd 在后"是内核可靠支持的顺序，
+     x86 微码 `ucode.cpio + initrd.img` 即此用法）。
 7. 内核与合并后的 initrd 启动。
-8. 注入载荷挂点脚本运行：分层检测 loop/dm → 将 ISO 设备化（只读 losetup）→ （v1.x）
-   建立设备别名 → 按需启用族兜底参数 → 退出，交还发行版原生流程。
+8. 注入载荷挂点脚本运行：分层检测 loop/dm → 将 ISO 设备化（只读 losetup，
+   `/dev/loop7`）→ （v1.x）建立设备别名 → 退出，交还发行版原生流程（族兜底参数已在
+   步骤 6 由 `linux` 命令追加）。
 9. 发行版 live 流程挂载 live 根，进入 LiveCD 体验。
 
 ### 3.2 Windows ISO
 
-1~3 同 §3.1（`vostype=windows`）。
-4. 执行 Windows 流程（等价现有 `Support/LiveCD/windows-iso.cfg`）：
+1~2 同 §3.1；**不执行第 3 步的 loopback/切根**：设置 `root=${vroot}`、`iso_path="${vfile}"`
+后进入 Windows 分支（loopback 由 `windows-iso.cfg` 自己完成，等价现有实现）。
+3. 执行 Windows 流程（等价现有 `Support/LiveCD/windows-iso.cfg`）：
    - `linux /mboot/tools/wimboot.x86_64`；
    - `initrd newc:boot.wim:(loop)/sources/boot.wim
      newc:mountIso.exe:/mboot/tools/mountiso/mountiso64.exe
      newc:grubenv:/grub/grubenv
      newc:Winpeshl.ini:/mboot/tools/windows/Winpeshl.ini`；
    - `boot`。
-5. WinPE 启动，`mountiso` 将 ISO 呈现给安装器，进入 Windows 安装流程。
+4. WinPE 启动，`mountiso` 将 ISO 呈现给安装器，进入 Windows 安装流程。
 
 ### 3.3 失败路径
 
@@ -134,8 +142,10 @@
 | ISO 定位失败（search/probe 无匹配） | 串口 `mboot:` 事件 + 屏幕提示，停住等待按键重启 |
 | loop 设备化失败（第 4 档：模块都不可达） | 同上，明确报告"无法归一化启动" |
 | 文件系统模块缺失（ISO 内核无 `exfat`/`ntfs3` 等） | 同上，明确报告缺模块与分区 FS 类型 |
-| 族流程未消费介质（参数/别名不生效） | 同上，携带族名与已尝试机制 |
 | Windows 路径组件缺失 | 同上，明确缺件名 |
+
+> 族流程是否消费介质无法由 mboot 主动判定（没有可观测条件），不做自动检测；若出现
+> 无进展，用日志定位到 `evt=hook_done` 之后（由用户观察，不自动降级/重试）。
 
 原则：**不静默降级**；失败一律**停住显示错误信息、用户按键后重启**（不自动重启、不
 循环）；日志在串口统一 `mboot:` 前缀，供 QEMU 端到端判定。
@@ -155,22 +165,25 @@
 
 | 命令 | 处理 |
 |------|------|
-| `linux` / `linuxefi` | 参数**追加**：通用块（`mboot.iso=`、`mboot.iso_label=`、`mboot.iso_uuid=`、`mboot.part_uuid=`、可选 `mboot.debug=1`）+ 按需族兜底参数；去重幂等，不覆盖原值 |
-| `initrd` / `initrdefi` | 在原 initrd 文件序列末尾**追加** `/mboot/initrd.cpio`；保持"ISO 原 initrd 在先、载荷在后" |
+| `linux` / `linuxefi` | 参数**追加**（`mode=linux` 时）：通用块（`mboot.iso=`、`mboot.fs_uuid=`、`mboot.family=`、`mboot.ver=`、可选 `mboot.debug=1`）+ 按需族兜底参数；若参数串含 `---` 则插在其前；去重幂等、不覆盖原值 |
+| `initrd` / `initrdefi` | **前置** `/mboot/initrd.cpio`（`mode=linux` 时）：载荷为未压缩 cpio，置于原 initrd 序列之前（"未压缩 cpio + 压缩 initrd"是内核可靠顺序） |
 | `linux16` / `initrd16` | EFI 环境不可用：菜单照常显示；选择时明确报错（不改菜单结构，对应 Q9 透出原则） |
 | `chainloader` | 保持原生语义；依赖 CD/BIOS 的入口可用性按清单验证（§9） |
 | `configfile` / `source` | 不改 |
 | 其他命令 | 不改 |
 
-改造只依赖命令执行上下文（已设变量、命令参数），**不做配置文件解析**；追加逻辑对
-非 Linux 装载方式无影响（无侵入原则，对应光驱等价验收）。
+改造只依赖命令执行上下文（已设变量、命令参数），**不做配置文件解析**；`mode` 由入口
+流程设置（`linux` / `windows`），**所有追加仅在 `mode=linux` 生效**（Windows 的 wimboot
+链路不追加参数与载荷）。追加逻辑对非 Linux 装载方式无影响（无侵入原则，对应光驱等价验收）。
 
 ### 4.3 自制模块
 
 | 模块 | 职责 | 备注 |
 |------|------|------|
-| `mboot_cpio` | 解析 initrd cpio 目录树，判定 `loop.ko` / `dm-*.ko` 及内核版本所在 | 档位 2 判定的依据 |
-| `mboot_squashfs_zstd` | squashfs 只读支持（含 zstd 解压） | 档位 3 自提 .ko；受压缩格式支持范围限制 |
+| `mboot_cpio`（v1.x） | 解析 initrd cpio 目录树，判定 `loop.ko` / `dm-*.ko` 及内核版本所在 | 档 3 自提前置；首版不构建 |
+| `mboot_squashfs_zstd`（v1.x） | squashfs 只读支持（含 zstd 解压） | 档 3 自提 .ko；首版不构建 |
+
+> 首版档 1~2 的检测在 initrd 运行期完成（§5.3），不依赖上述模块（R5）。
 
 复用上游能力：`iso9660`、`loopback`、`newc:`、`probe`、`fat/exfat/ntfs/udf` 文件系统驱动。
 
@@ -185,7 +198,8 @@
 
 - 单一 cpio（newc）文件 `/mboot/initrd.cpio`，由 `hpr/mboot-initrd/` 源目录经
   `tools/` 打包，随 `MBT.HPR` 发布。
-- 由改造后的 `initrd` 命令追加到 ISO 原 initrd 之后（cpio 串联，后入同名文件覆盖）。
+- 由改造后的 `initrd` 命令**前置**到 ISO 原 initrd 之前（cpio 串联；载荷为未压缩
+  newc、不与 ISO 文件重名，无需覆盖语义）。
 - 组成：三体系挂点脚本（§5.2）+ 公共脚本（检测、设备化、设备别名）+ 版本标记文件。
 - 不携带预编译内核模块（跨内核 ABI 不可复用）。
 
@@ -193,9 +207,9 @@
 
 | init 体系 | 挂点（initrd 内） | 说明 |
 |-----------|------------------|------|
-| initramfs-tools（Ubuntu/Debian、casper） | `/scripts/init-premount/99-mboot` | 预挂载阶段执行 |
-| dracut（Fedora 等） | `/usr/lib/dracut/hooks/pre-mount/99-mboot.sh` | pre-mount 阶段执行 |
-| mkinitcpio（Arch、archiso） | `/hooks/mboot` | 提供 `run_earlyhook` / `run_hook` 等阶段函数 |
+| initramfs-tools（Ubuntu/Debian、casper） | `/scripts/init-premount/00-mboot` | 预挂载阶段执行（`00-` 保证早于族流程） |
+| dracut（Fedora 等） | `/usr/lib/dracut/hooks/pre-mount/00-mboot.sh` 与 `/lib/dracut/hooks/pre-mount/00-mboot.sh`（双投放） | pre-mount 阶段执行；被 source，不得 `exit` |
+| mkinitcpio（Arch、archiso） | `/hooks/00-mboot` | 提供 `run_hook`（udev 已就绪；`00-` 排序早于 `archiso` 的 `run_hook`） |
 
 > 挂点路径与执行阶段以各发行版实际 initrd 为准（§9 待验证项），上表为设计目标。
 
@@ -204,19 +218,20 @@
 ```
 read /proc/cmdline → mboot.*
 检测并准备 loop（内核内置 → initrd 模块树；档 3 自提为 v1.x 增强；不可用 → 档 4 报错停住）
-定位分区与 ISO 文件（有界扫描；优先 mboot.part_uuid / mboot.iso 路径）
+定位分区与 ISO 文件（有界扫描；优先 mboot.fs_uuid / mboot.iso 路径；fs_uuid 为空则按文件扫描）
 按分区 FS 类型加载 vfat/exfat/ntfs3 等模块（同分层来源；不可用 → 档 4 报错停住）
-losetup --read-only ISO → /dev/loopN
-建立设备别名（v1.x）：/dev/disk/by-label/<mboot.iso_label> → loopN
-              /dev/disk/by-uuid/<mboot.iso_uuid>   → loopN
-按需启用族兜底参数（预置文件形式，§5.4）
-记录摘要日志（mboot:）→ 退出，交还族流程
+losetup --read-only ISO → /dev/loop7
+建立设备别名（v1.x）：/dev/disk/by-label/<运行期 blkid 取到的卷标> → loop7
+              /dev/disk/by-uuid/<ISO 文件系统 UUID> → loop7
+记录摘要日志（mboot:）→ 退出，交还族流程（族兜底参数已由 grub 期 `linux` 命令追加）
 ```
 
 ### 5.4 媒介定位：首版走族参数（B），设备别名（A）为增强
 
-- **机制 B（首版唯一实现）**：按族追加其原生参数（casper `iso-scan/filename=`；
-  dracut/archiso 形态按 §8 实测确定）；参数追加保持幂等，不覆盖 ISO 配置原有值。
+- **机制 B（首版唯一实现，grub 期完成）**：由 `linux` 命令按族追加其原生参数
+  （casper `iso-scan/filename=`；dracut `root=live:/dev/loop7`、archiso
+  `archisodevice=/dev/loop7`，形态按 §8 实测确定）；参数追加保持幂等，不覆盖 ISO
+  配置原有值；载荷不参与参数追加。
 - **机制 A（v1.x 增强，待实测后启用）**：设备别名——用 ISO 自带标签/UUID 在
   `/dev/disk/by-label`、`/dev/disk/by-uuid` 建立指向 loop 设备的别名，使 ISO 原生配置
   中的 `CDLABEL=` / `UUID=` 地址**原样命中**，目标零参数追加。
@@ -233,15 +248,18 @@ losetup --read-only ISO → /dev/loopN
   不静默降级、不使用外部模块库。
 - 放置优先级：**ESP/FAT32 最稳**（`vfat` 通常内置或必在 initrd）；exFAT/NTFS 依赖
   ISO 内核携带相应模块；其他文件系统按 §8 矩阵实测。
-- 分区定位用文件系统 UUID（`probe --fs-uuid`）与文件路径，与 `search -f` 语义对齐；
-  不依赖卷 GUID / GPT GUID 的编码形式。
+- 分区定位用文件系统 UUID（grub 期 `probe --fs-uuid "${vroot}"` → `mboot.fs_uuid`）与
+  文件路径；**不要**把 `vd.cfg` 的 `vpartuuid` 传给 Linux 侧（那是 PARTUUID 命名空间，
+  `blkid -U` 不认）。`fs_uuid` 为空时按文件存在性有界扫描。
+- **底层存储必须被目标内核识别**：ISO 所在分区须位于目标内核自带驱动的真实存储上；
+  固件虚拟盘（VHDX 容器）内的 ISO 首版不支持。
 - 所有挂载只读，不回写用户分区。
 
 ### 5.6 稳健性与诊断
 
 - 扫描有界：候选设备上限 + 超时；失败立即报告，不无限等待。
 - 日志统一 `mboot:` 前缀；`mboot.debug=1` 提升详细度。
-- 载荷不修改 ISO、不修改 ISO 原 initrd 内容（仅追加叠加）。
+- 载荷不修改 ISO、不修改 ISO 原 initrd 内容（仅前置叠加）。
 
 ## 6. 与云固件的集成
 
@@ -326,8 +344,8 @@ test/                    QEMU 端到端（每族一例 + Windows）
 | 编号 | 决议 |
 |------|------|
 | Q1 | `mboot.efi` 由 grub2 源码定制构建（grub-mkimage + 自制模块内嵌），放 helper 镜像（`MBT.HPR`）内；grub2 源码 vendored fork 自维护，不跟随上游 |
-| Q2 | 注入物（定制 initrd、Windows 侧 mountiso 等）预置在 helper 内，引导时动态加载，经 `initrd` 参数叠加到 ISO initrd 之后 |
-| Q3 | 模块来源：运行时脚本分层检测，优先取 ISO 同源模块；档 3 用 `newc:` 生成补丁 cpio |
+| Q2 | 注入物（定制 initrd、Windows 侧 mountiso 等）预置在 helper 内，引导时动态加载；Linux 侧以未压缩 cpio **前置**于 ISO 原 initrd（压缩流在后），Windows 侧经 `newc:` 传入 wimboot |
+| Q3 | 模块来源：运行时脚本分层检测，优先取 ISO 同源模块；档 3 用 `newc:` 生成补丁 cpio（v1.x） |
 | Q4 | ISO 引导配置原生解析执行；差异仅在 `linux`/`initrd` 命令层追加（配置不动、解析不变） |
 | Q5 | BootUI / 固件协议零改动（硬约束） |
 | Q6 | 不支持、不开启 Secure Boot（链路其他阶段无法完整支持） |
@@ -348,3 +366,19 @@ test/                    QEMU 端到端（每族一例 + Windows）
 | R6 | 机制 A 设备别名延后至 v1.x，首版只实现机制 B（族原生参数） |
 | R7 | `MBT.HPR` 纳入现有发布签名流程 |
 | R8 | 验收 ISO 固定具体版本，登记 `test/ISO-MATRIX.md` |
+
+## 附录 C：设计复核修订记录（A1~C7）
+
+| 编号 | 修订 |
+|------|------|
+| A1 | initrd 叠加改为**前置**未压缩 cpio（压缩 initrd 在后），改写 §3.1/§4.2/§5.1 |
+| A2 | Windows 分支不经过 loopback/切根；追加仅 `mode=linux`（§3.2/§4.2） |
+| A3 | `mboot.part_uuid` → `mboot.fs_uuid`（`probe --fs-uuid`），空 UUID 按文件扫描（§4.2/§5.3/§5.5） |
+| B1 | 增加"只支持内核可见真实存储"范围约束（§1.2/§5.5） |
+| B2 | 参数插在 `---` 之前（§3.1/§4.2） |
+| B3 | mkinitcpio 挂点改用 `run_hook`（§5.2） |
+| B4 | grub 模块清单修正（见 DESIGN §8）：删 `newc`，补 `loadenv`/`boot`/`chainloader`/`halt` 等 |
+| B5 | dracut 钩子双目录投放（§5.2） |
+| B6 | 删除"族流程未消费介质"不可判定失败项（§3.3） |
+| B7 | 首版不发 `mboot.label`（含空格风险），v1.x 运行期 blkid 取（§4.2/§5.3） |
+| C1~C7 | modprobe 优先、ntfs 回退、vfile 规范化、label 可选、fail 防死循环、BIOS-only 限制、图注统一（DESIGN §5.3/§3.2/§3.5/§5.3/§3.6 与本文 §2.1） |
