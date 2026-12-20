@@ -602,6 +602,7 @@ mboot_main():
 | 11 | M4 Windows：wimboot + mountiso 进入 Setup（Win11 26H2）；Win10 21H2 越过分区选择进入文件复制（40% 后停止，后续为 Windows 自身流程） | 已完成（2026-12-19，见 `test/README.md`） |
 | 12 | 真实固件（MWVD-TEST）LiveCD：菜单加载 MultiOS.HPR(=MBT.HPR) → wimboot → Win10 Setup 语言页；固件 LiveCD helper 名固定为 MultiOS.HPR | 已完成（2026-12-19，见 `test/README.md`） |
 | 13 | casper × NTFS（Mint 27）+ 正常重启：`live-media=/dev/loop7` 双只读 loop、ntfs-3g 只读兜底；重启无 loop I/O 错误、不卡关机 | 已完成（2026-12-20，真实固件 BootUI + QEMU KVM，见 `test/README.md`） |
+| 14 | Arch/Fedora/Ubuntu 云固件环境复核：三族均无类似 loop0 写/flush 错误（Fedora dmsquash 全只读；Ubuntu casper 已走 `live-media`；Arch 原生 `img_dev`/`img_loop` 路径只读接管） | 已完成（2026-12-21，云固件 BootUI 启动+重启，见 `test/README.md`） |
 
 ## 附录 A：参数键汇总
 

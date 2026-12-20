@@ -274,6 +274,13 @@ mount 源分区（只读；NTFS 无内核模块且 initrd 带 ntfs-3g 时回退�
 - 已知事实：casper 的默认分区扫描会过滤 loop/ram/fd 设备（`casper-helpers` 的
   `scan_partitions` 枚举 `/sys/block`），机制 A 对 casper 默认路径可能无效——其主路径
   为 B；A 的适用范围实测后界定。
+- 云固件环境复核（2026-12-21，BootUI 26065 + KVM）：dracut（Fedora 45）消费
+  `root=live:/dev/loop7`（`/run/initramfs/live` 挂 loop7 iso9660 ro，squashfs/base loop
+  均 ro）；casper（Ubuntu 26.04.1）消费 `live-media=/dev/loop7`；archiso（Arch
+  2026.11.01）因原生 `loopback.cfg` 传 `img_dev=`/`img_loop=`，其 `archiso_loop_mnt`
+  优先接管（源分区只读挂载 + `losetup --read-only`，且 `copytoram=auto` 将 rootfs 映像
+  复制到 tmpfs 后卸载），`archisodevice=/dev/loop7` 卸载参数不生效但无写风险。三族
+  启动/重启均无 loop I/O 错误。
 
 ### 5.5 ISO 可达性约束与文件系统模块
 
@@ -371,7 +378,7 @@ test/                    QEMU 端到端（每族一例 + Windows）
 |---|------|------|
 | 1 | 档 3 自提（v1.x 增强）：squashfs 压缩格式支持范围；首版只检测 + 报错 | 延后（首版不做） |
 | 2 | `rdinit=/mboot/init` 兼容性（ISO 配置自带 `rdinit=` 时的覆盖行为）与三族回归 | 三族包装器已通过；覆盖行为待实测 |
-| 3 | 机制 B 的族参数形态（dracut/archiso 已实测 last-wins）；机制 A 设备别名（v1.x）适用性；casper loop 排除行为 | B 已实测（casper 改用 `live-media` 并完成 Mint 27 NTFS 重启回归，2026-12-20）；A 待实测 |
+| 3 | 机制 B 的族参数形态（dracut/archiso 已实测 last-wins）；机制 A 设备别名（v1.x）适用性；casper loop 排除行为 | B 已实测：casper 改用 `live-media`（Mint 27 NTFS 重启，2026-12-20）；Arch/Fedora/Ubuntu 云固件环境启动+重启无 loop 错误（2026-12-21）；A 待实测 |
 | 4 | 非 Linux 菜单入口（`linux16`/`chainloader` 类）等价边界 | 待按 ISO 清单界定 |
 | 5 | ISO 所在文件系统可达性矩阵（FAT32/exFAT/NTFS/ext4 × 各族 initrd × ISO 内核是否携带对应 FS 模块；缺模块按档 4 报错） | 部分验证：FAT32/ext4 已测；NTFS（Mint 27 + ntfs-3g 只读兜底，2026-12-20）已测；exFAT 缺模块 E04 已测 |
 | 6 | grub2 fork 的安全修复回掏：每次发版前对照 grub 安全公告评估一次，应急 CVE 单独处理；最小增量原则 | 已定节奏 |

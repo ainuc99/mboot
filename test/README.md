@@ -206,6 +206,33 @@ KVM）+ 新 `MBT.HPR` + `linuxmint-27-cinnamon-64bit.iso`（放 NTFS 数据分�
 ——因 `/rofs` 的 squashfs loop 持有 `/cdrom` 上的 backing 文件，属 live 系统常见
 卸载顺序现象，不影响重启且无 loop I/O 错误。
 
+## Arch/Fedora/Ubuntu 云固件环境复核（2026-12-21）
+
+环境同 Mint 回归：真实固件 BootUI（26065）+ 本轮 `MBT.HPR`（调试串口）+ KVM，ISO 放在
+NTFS 数据分区 p2（临时目录中删去 overlay 内 Mint ISO 后换入目标 ISO，改 `vd.config`）。
+
+### 静态复核结论（initrd 脚本/模块）
+
+| 族 | 原生配置与分隔符 | 源码/模块结论 | 是否有同类问题 |
+|----|------------------|---------------|----------------|
+| Fedora 45（dracut） | `boot/grub2/grub.cfg` 无 `--`/`---`，`root=live:CDLABEL=... rd.live.image` | `dmsquash-live-root` 对 `livedev` 默认 `ro` 挂载（仅 cmdline 显式 `rw` 才 rw）；squashfs loop `losetup -r`、`BASE_LOOPDEV` 默认 `readonly_base=1`（只读）；cow 在 tmpfs；initrd 含 `ntfs3.ko.xz`/`ntfs.ko.xz`（无 ntfs-3g） | 无；全程只读 |
+| Arch 2026.11.01（archiso） | 仅 `boot/grub/loopback.cfg`，无 `--`；传 `img_dev=UUID=... img_loop="${iso_path}"` | `archiso_loop_mnt` 因 `img_dev`+`img_loop` 接管：`_mnt_dev ... -r` 只读挂源分区，`losetup --read-only` 建 ISO loop，`archiso_mount_handler` 只读挂载；`copytoram=auto` 满足条件时复制 rootfs 到 tmpfs 并卸载/分离；initrd 含 `ntfs3.ko.zst`/ntfs-3g | 无同类 flush 问题；但原生 `img_dev/img_loop` 使 `archisodevice=/dev/loop7` 不生效（只读无风险） |
+| Ubuntu 26.04.1（casper） | `boot/grub/grub.cfg` 为 `--- quiet splash`，无 iso-scan | casper 脚本与 Mint 26.04.2 相同；mboot 归一化为 `live-media=/dev/loop7`，不再走 `20iso_scan` rw 挂源分区；initrd 有 ntfs-3g、无内核 NTFS 模块 → 走 `evt=fs type=ntfs-3g` 只读兜底 | 修复前旧 `iso-scan/filename=` 会触发同类 rw/可写 loop 路径；本轮修复后无 |
+
+### 实测结果（云固件 BootUI 启动 + OS 内重启）
+
+| 族 | cmdline 关键参数 | live 现场 | 重启 | I/O error |
+|----|------------------|-----------|------|-----------|
+| Fedora 45 | `... mboot.family=dracut ... console=ttyS0,115200 root=live:/dev/loop7`（无分隔符问题） | `/run/initramfs/live`=loop7 iso9660 **RO**；`/run/rootfsbase`=loop0 erofs **RO**；根 overlay 在 tmpfs；mboot `evt=fs type=ntfs3`；默认菜单项带 `rd.live.check`，checkisomd5 通过 | `systemctl reboot` 9.9s 回 BootUI | 0 |
+| Arch | `... img_dev=UUID=... img_loop=//archlinux-...iso ... archisodevice=/dev/loop7` | loop1=squashfs **RO**（`/run/archiso/copytoram/airootfs.sfs`）、loop7=iso9660 **RO**（mboot 建，archiso 未用）；根 overlay 在 cowspace tmpfs；无 `/run/archiso/img_dev` 常驻挂载 | `systemctl reboot` 9.1s 回 BootUI | 0 |
+| Ubuntu 26.04.1 | `... console=ttyS0,115200 live-media=/dev/loop7 --- quiet splash` | `/cdrom`=loop7 iso9660 **RO**；`/rofs`=loop0 squashfs **RO**；snap loop3..18 全 **RO**；无 `/isodevice`；仅 `mount.ntfs -o ro /dev/sda2 /tmp/mboot-src`；`evt=fs type=ntfs-3g` | 初次 `systemctl reboot` 被 GNOME 会话 inhibitor 拦住；`systemctl reboot -i` 后回到 BootUI 菜单 | 无 loop I/O 错误 |
+
+结论：三族均**不存在** Mint 的 loop0 零长写/flush I/O 错误问题；Ubuntu 的 casper
+原生路径已被本轮 `live-media` 归一化覆盖（且 NTFS 上依赖 ntfs-3g 只读兜底）。Arch
+的原生 `img_dev`/`img_loop` 与 casper `iso-scan` 同属机制 B 原生路径，但 archiso 全程
+只读，无写风险；如后续要求 archiso 也消费 mboot 的 loop7，可剥离 `img_dev`/`img_loop`
+走 `archisodevice=/dev/loop7`（需再回归）。
+
 ## 待办
 
 - Win11 完整安装需要 TPM 2.0（可装 `swtpm` 或用 LabConfig 绕过）；Win10 21H2 已验证进入部署
