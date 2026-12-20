@@ -58,7 +58,7 @@ timeout "${E2E_TIMEOUT:-240}" qemu-system-x86_64 -machine q35 -m 4096 -smp 2 \
 echo "--- mboot / boot events ---"
 grep -aE "mboot:|rdinit|loop_ready|dmsquash|Run /|Kernel panic|VFS" \
   "$BUILD/serial.log" | tail -40 || true
-echo "--- assert ($EXPECT) ---"
+echo "--- assert (${EXPECT:-pass}) ---"
 if [ "${EXPECT:-pass}" = "pass" ]; then
   grep -aq "evt=rdinit_done" "$BUILD/serial.log"
 else

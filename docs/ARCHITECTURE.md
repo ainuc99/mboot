@@ -120,8 +120,9 @@
 5. ISO 原生菜单与超时逻辑原样呈现（不干预、不强制默认项）。
 6. 用户选择菜单项后：
    - `linux` / `linuxefi`：保留原参数，**追加** `rdinit=/mboot/init`、mboot 通用参数块
-     （§4.2）与按需的族兜底参数（§5.4）；若参数串含 `---`，插在 `---` 之前；同名参数
-     去重、幂等；
+     （§4.2）与按需的族兜底参数（§5.4）；若参数串含单独 `---` 或 `--`，插在其前（`--`
+     是内核 init 参数分隔符，之后参数内核不解析）；casper 族的介质定位参数归一化为
+     `live-media=/dev/loop7`；同名参数去重、幂等；
    - `initrd` / `initrdefi`：**前置** helper 注入载荷，原 initrd 文件序列保持在后
      （cpio 串联；"未压缩 cpio 在前、压缩 initrd 在后"是内核可靠支持的顺序，
      x86 微码 `ucode.cpio + initrd.img` 即此用法）。
@@ -253,16 +254,20 @@ mount devtmpfs/proc/sys；设置最小 PATH
 检测并准备 loop（modprobe 优先；未压缩 .ko 才 insmod；不可用 → 档 4 报错停住）
 定位分区与 ISO 文件（优先 mboot.fs_uuid；为空则按文件扫描；有界）
 按分区 FS 类型加载 vfat/exfat/ntfs3 等模块（不可用 → 档 4 报错停住）
-mount 源分区（只读）→ losetup -r /dev/loop7 <iso> → umount 源分区
+mount 源分区（只读；NTFS 无内核模块且 initrd 带 ntfs-3g 时回退只读 FUSE）
+→ losetup -r /dev/loop7 <iso> → umount 源分区（FUSE 被 loop7 持有时保持挂载）
 建立设备别名（v1.x）→ 记录摘要日志（mboot:）→ exec /init
 ```
 
 ### 5.4 媒介定位：首版走族参数（B），设备别名（A）为增强
 
 - **机制 B（首版唯一实现，grub 期完成）**：由 `linux` 命令按族追加其原生参数
-  （casper `iso-scan/filename=`；dracut `root=live:/dev/loop7`、archiso
+  （casper `live-media=/dev/loop7`；dracut `root=live:/dev/loop7`、archiso
   `archisodevice=/dev/loop7`，形态按 §8 实测确定）；参数追加保持幂等，不覆盖 ISO
-  配置原有值；载荷不参与参数追加。
+  配置原有值（**casper 例外**：丢弃 ISO 原生 `iso-scan/filename=`/`live-media=`，
+  统一投递 `live-media=/dev/loop7`——`iso-scan/filename=` 会让 casper 以 rw 挂载
+  源分区并建立可写 loop，NTFS/FUSE 场景下关机时触发 loop flush EIO 与卡死）；载荷
+  不参与参数追加。
 - **机制 A（v1.x 增强，待实测后启用）**：设备别名——用 ISO 自带标签/UUID 在
   `/dev/disk/by-label`、`/dev/disk/by-uuid` 建立指向 loop 设备的别名，使 ISO 原生配置
   中的 `CDLABEL=` / `UUID=` 地址**原样命中**，目标零参数追加。
@@ -276,9 +281,14 @@ mount 源分区（只读）→ losetup -r /dev/loop7 <iso> → umount 源分区
   （`vfat` / `exfat` / `ntfs3` 等），模块来源与 loop/dm 同一分层规则（内核内置 →
   initrd 模块树；档 3 自提为 v1.x 增强）。
 - **若 ISO 内核侧缺少对应文件系统模块，直接报错**（等价档 4：无法归一化启动），
-  不静默降级、不使用外部模块库。
+  不静默降级、不使用外部模块库。**例外**：`ntfs` 且 initrd 自带 `mount.ntfs`/
+  `ntfs-3g` 时，回退**只读** FUSE 挂载（Mint 27 实测）；仍无可用驱动则报 E04。
 - 放置优先级：**ESP/FAT32 最稳**（`vfat` 通常内置或必在 initrd）；exFAT/NTFS 依赖
-  ISO 内核携带相应模块；其他文件系统按 §8 矩阵实测。
+  ISO 内核携带相应模块（或 initrd 自带 ntfs-3g FUSE 只读兜底）；其他文件系统按
+  §8 矩阵实测。
+- **只读与关机**：源分区始终只读；casper 使用只读 `/dev/loop7` +
+  `live-media=/dev/loop7`，squashfs/ISO 两个 loop 均为只读（不置
+  `BLK_FEAT_WRITE_CACHE`），关机 fsync 不发 flush，无 loop I/O 错误。
 - 分区定位用文件系统 UUID（grub 期 `probe --fs-uuid "${vroot}"` → `mboot.fs_uuid`）与
   文件路径；**不要**把 `vd.cfg` 的 `vpartuuid` 传给 Linux 侧（那是 PARTUUID 命名空间，
   `blkid -U` 不认）。`fs_uuid` 为空时按文件存在性有界扫描。
@@ -343,7 +353,8 @@ test/                    QEMU 端到端（每族一例 + Windows）
 
 - ISO 原生菜单、菜单项文案与超时行为与"该 ISO 在 CDROM 中启动"一致；
 - 各 Linux 菜单入口可启动（不是仅默认项）；
-- ISO 原生启动参数不被改写（仅追加）；
+- ISO 原生启动参数不改写（仅追加；唯一例外：casper 介质定位参数归一化为
+  `live-media=/dev/loop7`，丢弃原生 `iso-scan/filename=`/`live-media=`）；
 - 注入档位覆盖：档 1~2 全测；档 4 验证错误呈现；档 3 不在首版范围（v1.x 增强）；
 - 放置矩阵：ESP/FAT32 必测；exFAT/NTFS 分别覆盖「ISO 携带对应 FS 模块可启动」与
   「缺模块清晰报错」两种情况；
@@ -360,9 +371,9 @@ test/                    QEMU 端到端（每族一例 + Windows）
 |---|------|------|
 | 1 | 档 3 自提（v1.x 增强）：squashfs 压缩格式支持范围；首版只检测 + 报错 | 延后（首版不做） |
 | 2 | `rdinit=/mboot/init` 兼容性（ISO 配置自带 `rdinit=` 时的覆盖行为）与三族回归 | 三族包装器已通过；覆盖行为待实测 |
-| 3 | 机制 B 的族参数形态（dracut/archiso 已实测 last-wins）；机制 A 设备别名（v1.x）适用性；casper loop 排除行为 | B 已实测；A 待实测 |
+| 3 | 机制 B 的族参数形态（dracut/archiso 已实测 last-wins）；机制 A 设备别名（v1.x）适用性；casper loop 排除行为 | B 已实测（casper 改用 `live-media` 并完成 Mint 27 NTFS 重启回归，2026-12-20）；A 待实测 |
 | 4 | 非 Linux 菜单入口（`linux16`/`chainloader` 类）等价边界 | 待按 ISO 清单界定 |
-| 5 | ISO 所在文件系统可达性矩阵（FAT32/exFAT/NTFS/ext4 × 各族 initrd × ISO 内核是否携带对应 FS 模块；缺模块按档 4 报错） | 待验证 |
+| 5 | ISO 所在文件系统可达性矩阵（FAT32/exFAT/NTFS/ext4 × 各族 initrd × ISO 内核是否携带对应 FS 模块；缺模块按档 4 报错） | 部分验证：FAT32/ext4 已测；NTFS（Mint 27 + ntfs-3g 只读兜底，2026-12-20）已测；exFAT 缺模块 E04 已测 |
 | 6 | grub2 fork 的安全修复回掏：每次发版前对照 grub 安全公告评估一次，应急 CVE 单独处理；最小增量原则 | 已定节奏 |
 | 7 | 第三方件（wimboot/mountiso）许可证与 GPLv3 相容性注明 | 已完成（wimboot GPLv2+ / mountiso GPLv3，源码随包） |
 | 8 | 多 ISO：由固件菜单多条目各自选择（mboot 内不定义菜单） | 已定案（§1.2） |
@@ -406,13 +417,14 @@ test/                    QEMU 端到端（每族一例 + Windows）
 | A2 | Windows 分支不经过 loopback/切根；追加仅 `mode=linux`（§3.2/§4.2） |
 | A3 | `mboot.part_uuid` → `mboot.fs_uuid`（`probe --fs-uuid`），空 UUID 按文件扫描（§4.2/§5.3/§5.5） |
 | B1 | 增加"只支持内核可见真实存储"范围约束（§1.2/§5.5） |
-| B2 | 参数插在 `---` 之前（§3.1/§4.2） |
+| B2 | 参数插在 `---`（以及内核 init 参数分隔符 `--`）之前（§3.1/§4.2） |
 | B3 | mkinitcpio 挂点改用 `run_hook`（§5.2）；**已被 S3 结论取代：改为 rdinit 包装器** |
 | B4 | grub 模块清单修正（见 DESIGN §8）：删 `newc`，补 `loadenv`/`boot`/`halt` 等；`chainloader` 为内核内置（无 .mod） |
 | B5 | dracut 钩子双目录投放（§5.2）；**已被 S3 结论取代：改为 rdinit 包装器** |
 | B6 | 删除"族流程未消费介质"不可判定失败项（§3.3） |
 | B7 | 首版不发 `mboot.label`（含空格风险），v1.x 运行期 blkid 取（§4.2/§5.3） |
 | C1~C7 | modprobe 优先、ntfs 回退、vfile 规范化、label 可选、fail 防死循环、BIOS-only 限制、图注统一（DESIGN §5.3/§3.2/§3.5/§5.3/§3.6 与本文 §2.1） |
+| D1 | casper 族改用 `live-media=/dev/loop7`（丢弃原生 `iso-scan/filename=`）；参数同时插在 `--` 之前；NTFS 源分区支持 initrd ntfs-3g 只读 FUSE 兜底（§5.3/§5.4/§5.5） |
 
 ## 附录 D：S1~S4 实测记录（2026-12-19）
 

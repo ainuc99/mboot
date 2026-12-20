@@ -67,6 +67,18 @@ mboot_fs_types() {
   esac
 }
 
+mboot_mount_fuse_ro() {
+  _fdev="$1"; _fmnt="$2"; _ftype="$3"
+  [ "$_ftype" = "ntfs" ] || return 1
+  modprobe fuse 2>/dev/null
+  [ -e /dev/fuse ] || return 1
+  for _fh in /sbin/mount.ntfs /usr/sbin/mount.ntfs /usr/bin/ntfs-3g; do
+    [ -x "$_fh" ] || continue
+    "$_fh" -o ro "$_fdev" "$_fmnt" 2>/dev/null && { mboot_log "evt=fs type=ntfs-3g"; return 0; }
+  done
+  return 1
+}
+
 mboot_mount_source() {
   _dev="$1"; _mnt="$2"
   _type=$(blkid -o value -s TYPE "$_dev" 2>/dev/null)
@@ -75,6 +87,7 @@ mboot_mount_source() {
     mboot_ensure_fs "$_t" || continue
     mount -t "$_t" -o ro "$_dev" "$_mnt" 2>/dev/null && { mboot_log "evt=fs type=$_t"; return 0; }
   done
+  mboot_mount_fuse_ro "$_dev" "$_mnt" "$_type" && return 0
   mboot_fail E04 "mount $_type on $_dev failed"
 }
 
@@ -105,7 +118,19 @@ mboot_scan_by_file() {
       for _t in $_types; do
         mboot_ensure_fs "$_t" >/dev/null 2>&1 && { _ok=1; break; }
       done
-      [ "$_ok" = 1 ] || { _missing="$_type"; continue; }
+      if [ "$_ok" != 1 ]; then
+        if mboot_mount_fuse_ro "/dev/$_n" "$MBOOT_PROBE" "$_type"; then
+          if [ -f "$MBOOT_PROBE$_path" ]; then
+            mboot_log "evt=scan hit dev=/dev/$_n type=ntfs-3g"
+            umount "$MBOOT_PROBE" 2>/dev/null
+            printf '%s' "/dev/$_n"; return 0
+          fi
+          umount "$MBOOT_PROBE" 2>/dev/null
+        else
+          _missing="$_type"
+        fi
+        continue
+      fi
     else
       _types="ext4 vfat exfat ntfs3 ntfs"
     fi

@@ -228,7 +228,8 @@ mboot_fail(code, detail):
 
 触发条件：ISO 上下文已建立（`mboot.iso` 已生成）且本次为普通 linux 装载。
 
-追加块（追加在原参数之后；参数串含 ` ---` 时插在其前）：
+追加块（追加在原参数之后；参数串含单独 ` ---` 或 ` --` 时插在其前——`--` 是内核的
+init 参数分隔符，之后的参数不会被内核解析）：
 
 | 键 | 值 | 条件 |
 |----|----|------|
@@ -243,7 +244,7 @@ mboot_fail(code, detail):
 
 | 族 | 追加参数 | 说明 |
 |----|----------|------|
-| `casper` | `iso-scan/filename=${vfile}` | casper 原生 ISO 文件引导路径 |
+| `casper` | `live-media=/dev/loop7` | 直接挂载 mboot 建立的只读虚拟光驱（见下方归一化规则） |
 | `dracut` | `root=live:/dev/loop7` | 固定 loop 索引；依赖"最后一次 root= 生效"语义（待实测） |
 | `archiso` | `archisodevice=/dev/loop7` | 同上 |
 | `unknown` | 无 | 仅记录 `E09`，不追加 |
@@ -252,7 +253,15 @@ mboot_fail(code, detail):
 
 - **幂等/去重**：若原参数已包含同名键（`mboot.*` 或族参数键），不再追加该键；
   保留原值原序。
-- **`---` 位置**：若参数串含 ` ---`，新参数插在 `---` 之前（`---` 后属 init 参数区）。
+- **casper 归一化（例外）**：丢弃 ISO 原生参数中的 `iso-scan/filename=` 与
+  `live-media=`，统一追加唯一 `live-media=/dev/loop7`。原因：`iso-scan/filename=`
+  会让 casper 的 `20iso_scan` 以 **rw** 挂载源分区并通过 `setup_loop` 建立**可写**
+  loop（ISO 文件位于 ntfs-3g FUSE 挂载上时，关机阶段 systemd-shutdown 杀掉
+  ntfs-3g 后该 loop 的 flush 触发 `I/O error, dev loop0, sector 0 op 0x1:(WRITE)
+  flags 0x800` 并卡住关机）；`live-media=/dev/loop7` 直接挂载 mboot 的只读
+  `/dev/loop7`，不产生 rw 源分区挂载与可写 loop。
+- **`---` / `--` 位置**：若参数串含单独 `---` 或 `--`，新参数插在其前（其后属
+  init 参数区；内核遇到 `--` 后不再解析内核参数，`rdinit=` 等必须在前）。
 - `linuxefi` 与 `linux` 共用同一处理器（命令别名注册到同一实现）。
 - **调试开关**：`mboot_debug` 默认 `0`；仅当 `vd.cfg`（或命令行）显式 `mboot_debug=1`
   时才追加 `mboot.debug=1` 与 `console=ttyS0,115200`，发版默认不带串口调试参数。
@@ -261,8 +270,10 @@ mboot_fail(code, detail):
 ```
 linux_append(args):
   if ctx.mode != "linux": return args
-  head, tail = split_at_separator(args, " ---")   # 无分隔符时 tail=""
+  head, tail = split_at_separator(args, " ---" | " --")   # 无分隔符时 tail=""
   add = []
+  if ctx.family == "casper":                      # 归一化：丢弃原生定位参数
+      head, tail = drop_keys(head + " " + tail, ["iso-scan/filename", "live-media"])
   for kv in mboot_block(ctx) + family_fallback(ctx.family, ctx):
       if not has_key(head + " " + tail, kv.key): add += [kv]
   out = head + " " + join(add) + tail
@@ -412,6 +423,9 @@ mount_source(dev, mnt="/tmp/mboot-src"):
         ensure_fs_module "$t" || continue
         mount -t "$t" -o ro "$dev" "$mnt" && { log("evt=fs type=${t}"); return 0; }
     done
+    # 内核无 NTFS 模块时，回退 initrd 自带的 ntfs-3g（FUSE，只读；Mint 27 实测）
+    type=ntfs && initrd_has_ntfs3g && mount.ntfs -o ro "$dev" "$mnt" \
+        && { log("evt=fs type=ntfs-3g"); return 0; }
     mboot_fail(E04, "mount ${type} failed")
 
 attach_iso(mnt, isopath):
@@ -427,6 +441,14 @@ attach_iso(mnt, isopath):
 - 扫描有界：候选 ≤16、单次挂载尝试 ≤3 秒；超时/失败即 `E02/E12`。
 - **底层存储约束**：ISO 所在分区须位于目标内核自带驱动的真实存储（AHCI/NVMe/USB 等）；
   固件虚拟盘（VHDX 容器）内的 ISO 首版不支持。
+- **只读挂载与 casper 协调**：源分区始终只读；NTFS 无内核模块时允许用 initrd 自带
+  的 ntfs-3g（`/sbin/mount.ntfs`）做**只读 FUSE** 兜底（不引入外部模块/二进制）。
+  casper 族只消费 `live-media=/dev/loop7`（见 §4.1），不投递 `iso-scan/filename=`，
+  避免 casper 重新以 rw 挂载源分区并建立可写 loop。
+- **FUSE 兜底的生命周期**：`losetup -r /dev/loop7 <iso>` 持有 FUSE 挂载中的文件，
+  `umount /tmp/mboot-src` 通常因 EBUSY 不生效，ntfs-3g 守护进程随 loop7 存活至关机；
+  因为 loop7 与 casper 的 squashfs loop 都是只读（无 `BLK_FEAT_WRITE_CACHE`），
+  关机时不会触发 flush/fsync，无 loop I/O 错误（2026-12-20 QEMU 实测）。
 
 **族参数消费**：载荷只读 `mboot.*`（`mboot.iso`、`mboot.fs_uuid`、`mboot.family`、
 `mboot.ver`），**不追加/修改内核参数**（参数由 grub 期完成；卷标在运行期用
@@ -579,13 +601,15 @@ mboot_main():
 | 10 | M2 收口：调试开关显式化、E02/E04 失败用例、三族回归矩阵 | 已完成（2026-12-19，见 `test/README.md`） |
 | 11 | M4 Windows：wimboot + mountiso 进入 Setup（Win11 26H2）；Win10 21H2 越过分区选择进入文件复制（40% 后停止，后续为 Windows 自身流程） | 已完成（2026-12-19，见 `test/README.md`） |
 | 12 | 真实固件（MWVD-TEST）LiveCD：菜单加载 MultiOS.HPR(=MBT.HPR) → wimboot → Win10 Setup 语言页；固件 LiveCD helper 名固定为 MultiOS.HPR | 已完成（2026-12-19，见 `test/README.md`） |
+| 13 | casper × NTFS（Mint 27）+ 正常重启：`live-media=/dev/loop7` 双只读 loop、ntfs-3g 只读兜底；重启无 loop I/O 错误、不卡关机 | 已完成（2026-12-20，真实固件 BootUI + QEMU KVM，见 `test/README.md`） |
 
 ## 附录 A：参数键汇总
 
 `rdinit=/mboot/init`（固定）、`mboot.iso`、`mboot.fs_uuid`、`mboot.family`、`mboot.ver`、
-`mboot.debug`；族参数：`iso-scan/filename`（casper）、`root=live:`（dracut）、
-`archisodevice`（archiso）。规则：仅 `mode=linux`；插在 `---` 之前；同名不重复；
-载荷为**前置**未压缩 cpio；入口为 `rdinit` 包装器（S3 结论）。
+`mboot.debug`；族参数：`live-media=/dev/loop7`（casper）、`root=live:`（dracut）、
+`archisodevice`（archiso）。规则：仅 `mode=linux`；插在 `---`/`--` 之前；同名不重复
+（casper 例外：丢弃原生 `iso-scan/filename=`/`live-media=` 后追加唯一
+`live-media=/dev/loop7`）；载荷为**前置**未压缩 cpio；入口为 `rdinit` 包装器（S3 结论）。
 
 ## 附录 B：v1.x 模块接口预留
 

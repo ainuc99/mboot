@@ -53,10 +53,18 @@ mboot_arg_has_exact (int argc, char *argv[], const char *value)
 }
 
 /*
- * Append (before a lone "---" token, if present):
+ * Append (before a lone "---" or "--" token, if present):
  *   rdinit=/mboot/init
  *   mboot.iso= / mboot.fs_uuid= / mboot.family= / mboot.ver= [/ mboot.debug=1]
- *   family fallback: iso-scan/filename= | root=live:/dev/loop7 | archisodevice=/dev/loop7
+ *   family fallback: live-media=/dev/loop7 | root=live:/dev/loop7 | archisodevice=/dev/loop7
+ * casper: an ISO-native iso-scan/filename= or live-media= is removed and
+ * replaced by live-media=/dev/loop7 so casper mounts mboot's read-only loop7
+ * directly (iso-scan/filename= rw-mounts the source partition and creates a
+ * writable loop over the ISO file, which breaks shutdown fsync once its
+ * userspace backing is gone).
+ * "--" is the kernel's init-argument separator: parameters after it are not
+ * parsed by the kernel (e.g. rdinit= would be ignored), so the added options
+ * must go before it as well as before Ubuntu's "---".
  * Only active when mboot_mode=linux. Idempotent for repeated invocation.
  */
 static grub_err_t
@@ -69,6 +77,8 @@ mboot_augment_linux_argv (int *argc_in, char ***argv_in)
   char **out;
   int nadd = 0;
   int i, sep = -1, out_argc;
+  int nrem = 0;
+  int is_casper;
 
   if (!mboot_mode_is_linux () || argc < 1)
     return GRUB_ERR_NONE;
@@ -77,6 +87,8 @@ mboot_augment_linux_argv (int *argc_in, char ***argv_in)
   fs_uuid = grub_env_get ("mboot_fs_uuid");
   family = grub_env_get ("mboot_family");
   ver = grub_env_get ("mboot_ver");
+  is_casper = family && grub_strcmp (family, "casper") == 0
+              && iso && *iso;
 
   if (!mboot_arg_has_prefix (argc, argv, "rdinit="))
     add[nadd++] = grub_strdup ("rdinit=/mboot/init");
@@ -96,9 +108,8 @@ mboot_augment_linux_argv (int *argc_in, char ***argv_in)
     add[nadd++] = grub_strdup ("console=ttyS0,115200");
 
   /* Family fallback parameters (mechanism B). */
-  if (family && grub_strcmp (family, "casper") == 0 && iso && *iso
-      && !mboot_arg_has_prefix (argc, argv, "iso-scan/filename="))
-    add[nadd++] = grub_xasprintf ("iso-scan/filename=%s", iso);
+  if (is_casper)
+    add[nadd++] = grub_strdup ("live-media=/dev/loop7");
   else if (family && grub_strcmp (family, "dracut") == 0
 	   && !mboot_arg_has_exact (argc, argv, "root=live:/dev/loop7"))
     add[nadd++] = grub_strdup ("root=live:/dev/loop7");
@@ -110,7 +121,8 @@ mboot_augment_linux_argv (int *argc_in, char ***argv_in)
     return GRUB_ERR_NONE;
 
   for (i = 1; i < argc; i++)
-    if (grub_strcmp (argv[i], "---") == 0)
+    if (grub_strcmp (argv[i], "---") == 0
+	|| grub_strcmp (argv[i], "--") == 0)
       {
 	sep = i;
 	break;
@@ -127,15 +139,33 @@ mboot_augment_linux_argv (int *argc_in, char ***argv_in)
 
     out[0] = argv[0];
     for (i = 1; i < limit; i++)
-      out[k++] = argv[i];
+      {
+        if (is_casper
+            && (grub_strncmp (argv[i], "iso-scan/filename=", 18) == 0
+                || grub_strncmp (argv[i], "live-media=", 11) == 0))
+          {
+            nrem++;
+            continue;
+          }
+        out[k++] = argv[i];
+      }
     for (i = 0; i < nadd; i++)
       out[k++] = add[i];
     for (i = limit; i < argc; i++)
-      out[k++] = argv[i];
+      {
+        if (is_casper
+            && (grub_strncmp (argv[i], "iso-scan/filename=", 18) == 0
+                || grub_strncmp (argv[i], "live-media=", 11) == 0))
+          {
+            nrem++;
+            continue;
+          }
+        out[k++] = argv[i];
+      }
     out[k] = 0;
   }
 
-  *argc_in = out_argc;
+  *argc_in = out_argc - nrem;
   *argv_in = out;
   return GRUB_ERR_NONE;
 }

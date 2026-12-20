@@ -5,6 +5,7 @@
 | dracut | Fedora-Workstation-Live-45-1.4.x86_64.iso | `68338c6bfe4f0d64151f2e47efe9f44a8855ad05b460e56b844fb3fa2c9a3beb` | FAT32 | pass | dmsquash 消费 `/dev/loop7` |
 | archiso | archlinux-2026.11.01-x86_64.iso | `01bcdcf01af2f7d58f2794899c834770d25c9bfc945bd092b32bb66672a4a216` | FAT32 | pass | 仅 `loopback.cfg` |
 | casper | ubuntu-26.04.1-desktop-amd64.iso | `601e30fbf5d97759367c632e2c33630665039b7e2158fd068403da3ccf1bda1f` | ext4 | pass | `-O ^64bit,^metadata_csum -m 0` |
+| casper (NTFS) | linuxmint-27-cinnamon-64bit.iso | `ec7a7bf20016d2fcc571f3ab677a153086d190c2a956fd15d85e822f48aabbec` | NTFS | pass | 真实固件 BootUI + `MBT.HPR`；`live-media=/dev/loop7` 双只读 loop；ntfs-3g 只读兜底；重启+二次启动通过（2026-12-20） |
 | Windows (wimboot) | zh-cn_windows_11_business_editions_version_26h2_x64_dvd_74d48a06.iso | `63fc3d2497f891d64946cb1e9a50c87fe24c605984712391c3441e2f78bc0eb5` | NTFS | boot-to-setup | 无 `autounattend.xml`；双盘（目标盘 disk 0 + helper/ISO disk 1）；TPM 检查阻断继续安装（ISO 可见性由 LTSC 用例分区页证实） |
 | Windows 10 (wimboot) | zh-cn_windows_10_consumer_editions_version_21h2_updated_sep_2022_x64_dvd_7583ae16.iso | `4a04679e31beb16d624216af1fb74ab718590edf4a5591c1f95431e4c47a374a` | NTFS | deploy-started | 无 `autounattend.xml`；双盘；越过分区选择，文件复制到 40% 后手动停止（后续为 Windows 自身安装流程） |
 | Windows 10 (firmware livecd) | 同上 | `4a04679e31beb16d624216af1fb74ab718590edf4a5591c1f95431e4c47a374a` | NTFS（引导盘 p2） | firmware-to-setup | `MWVD-TEST-BASE.img` qcow2 覆盖层；ISO 放 p2 `\ISO`，helper 以 `\EFI\MW\Helper\MultiOS.HPR` 命名；静默 wimboot→语言页（banner/# 均为 0） |
@@ -34,3 +35,5 @@
 | 2026-12-19 | M4 Windows 脚本 | `HELPER_IMG=build/helper-win11b.img test/run-win.sh` | PASS；120s 截图为语言选择页 |
 | 2026-12-19 | M4 Win10 部署 | 双盘手工（disk0 80G + disk1 `helper-win10.img`） | wimboot → Setup → 越过分区选择，文件复制 40%（截图 `build/win10-final.png`） |
 | 2026-12-19 | 真实固件 ISO | `MWVD-TEST-BASE.img` qcow2 覆盖层 + p2 `\ISO`/`MultiOS.HPR` | 固件菜单 → wimboot → Win10 Setup 语言页（`build/fw-iso-setup.png`） |
+| 2026-12-20 | casper×NTFS 修复回归（Mint 27） | QEMU KVM + 真实固件 BootUI：启动 → live 检查 → `sudo systemctl reboot` → BootUI 菜单 → 再次启动 | PASS：`live-media=/dev/loop7`；loop0(squashfs)/loop7(iso) RO=1；无 `/isodevice`；I/O error=0；重启 21.6s 回菜单且无 loop0 报错；二次启动正常 |
+| 2026-12-20 | casper 回归（Ubuntu 26.04.1） | `MBOOT_DEBUG=1 E2E_TIMEOUT=300 test/run-e2e.sh ubuntu-26.04.1-desktop-amd64.iso ext4` | PASS：`evt=rdinit_done`（fs type=ext4）→ `ubuntu login:`；`live-media=/dev/loop7` 路径正常 |

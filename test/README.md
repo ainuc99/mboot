@@ -157,6 +157,55 @@ Fedora 45 LiveCD（真实固件）：
 IA32/AARCH64 的 EFI（`BOOTIA32.EFI`/`BOOTAA64.EFI`）与各自 `udf.mod` 已编译并打入
 8MB `MBT.HPR`；三份 EFI 均已签名。**未做运行验证**，运行基线仍为 X64。
 
+## casper × NTFS 修复回归（Mint 27，2026-12-20）
+
+环境：真实固件 BootUI（`/mwvm/MWVD-TEST/mint27-ntfs-test.qcow2` 覆盖层，系统 OVMF +
+KVM）+ 新 `MBT.HPR` + `linuxmint-27-cinnamon-64bit.iso`（放 NTFS 数据分区 p2）。
+
+> 部署注意：BootUI 的 LiveCD 分支从 **ISO 所在卷**（p2）的 `\EFI\MW\Helper\MBT.HPR`
+> 读取 helper；只更新 p1 ESP 里的 `MBT.HPR` 不会生效（本次实测踩坑）。
+
+### 根因（三项叠加）
+
+1. **`--` 分隔符遗漏**：Mint 原生 `grub.cfg` 的 cmdline 末尾是 `--`（两横），mboot 命令层
+   原先只识别 `---`，把 `rdinit=/mboot/init` 等追加到 `--` 之后；内核把 `--` 后参数
+   原样交给 init（`Run /init as init process`），`rdinit=` 被忽略 ⇒ mboot 包装器在
+   Mint 上实际从未运行，`/dev/loop7` 未建立（size=0）。
+2. **casper `iso-scan/filename=` 路径**：Mint 原生配置把
+   `iso-scan/filename=${iso_path}` 传给 casper；`20iso_scan` 用 ntfs-3g 以 **rw** 挂载
+   源分区到 `/isodevice`，`setup_loop` 又在 ISO 文件上建**可写** loop0。关机时
+   systemd-shutdown 的 `(sd-fsync)` 对 loop0 做块设备 fsync → `blkdev_issue_flush` →
+   loop `lo_req_flush`；此时 ntfs-3g 守护进程已被杀，FUSE 返回 EIO → 块层反复打印
+   `I/O error, dev loop0, sector 0 op 0x1:(WRITE) flags 0x800 phys_seg 0` 并卡住关机。
+3. **NTFS 源分区无内核驱动**：Mint 27 initrd 不含 ntfs3/ntfs 内核模块，mboot 包装器
+   `mboot_mount_source` 直接以 E04 失败；需用 initrd 自带的 `mount.ntfs`（ntfs-3g）
+   做**只读 FUSE** 兜底。
+
+### 修复
+
+- `src/grub/grub-core/loader/mboot.h`：
+  - casper 族参数改为 `live-media=/dev/loop7`；移除原生 `iso-scan/filename=` /
+    `live-media=`（分隔符前后均处理），统一追加唯一 `live-media=/dev/loop7`。
+  - 参数插入位置同时识别 `---` 与内核 init 参数分隔符 `--`。
+- `hpr/mboot-initrd/mboot/common.sh`：新增 `mboot_mount_fuse_ro()`；
+  `mboot_mount_source` 与 `mboot_scan_by_file` 在内核 NTFS 模块不可用时回退
+  `/sbin/mount.ntfs -o ro ...`（只读、日志 `evt=fs type=ntfs-3g`）。
+- `test/run-e2e.sh`：修正断言行 `${EXPECT:-pass}` 未定义变量报警（`set -u`）。
+
+### 结果
+
+| 场景 | 判定 | 证据 |
+|------|------|------|
+| Mint 27 NTFS live 启动 | **PASS** | cmdline `... mboot.debug=1 console=ttyS0,115200 live-media=/dev/loop7 --`（无 `iso-scan/filename=`）；`/cdrom` = loop7 iso9660 RO、`/rofs` = loop0 squashfs RO；无 `/isodevice`；`ps` 仅 `/sbin/mount.ntfs -o ro /dev/sda2 /tmp/mboot-src`；`dmesg` I/O error=0；mboot 日志 `evt=fs type=ntfs-3g` + `evt=loop_ready dev=/dev/loop7` |
+| `sudo systemctl reboot` | **PASS** | 21.6s 后自动回到 BootUI 菜单；无 `I/O error, dev loop0` 刷屏、无 sd-fsync 重试风暴，日志只有 `reboot: Restarting system` |
+| 重启后二次启动 | **PASS** | 再选 Mint：cmdline/loop0+loop7 RO=1 同上；`dmesg` I/O error=0 |
+| Ubuntu 26.04.1 casper（ext4） | **PASS** | `MBOOT_DEBUG=1 E2E_TIMEOUT=300 test/run-e2e.sh ... ext4`：`evt=rdinit_done`（fs type=ext4）+ `ubuntu login:` |
+
+残留观察（非错误）：关机日志有 `[FAILED] Failed unmounting cdrom.mount - /cdrom.`
+与 `shutdown[1]: Could not detach loopback /dev/loop0|loop7: Device or resource busy`
+——因 `/rofs` 的 squashfs loop 持有 `/cdrom` 上的 backing 文件，属 live 系统常见
+卸载顺序现象，不影响重启且无 loop I/O 错误。
+
 ## 待办
 
 - Win11 完整安装需要 TPM 2.0（可装 `swtpm` 或用 LabConfig 绕过）；Win10 21H2 已验证进入部署

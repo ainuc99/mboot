@@ -34,8 +34,10 @@
   目标是与「该 ISO 放进 CDROM 光驱正常启动」体验等价。
 - 不使用 ISO 自带的 GRUB 二进制作为引导器（用其配置，不用其执行程序）。
 - 归一化边界：initrd 运行期零 per-ISO 定制；仅追加各发行版**原生文档化**的介质定位参数
-  （如 casper `iso-scan/filename=`、dracut `root=live:`），不依赖 findiso/fromiso 之类
-  非原生补丁机制；体系差异收敛在 helper 的 `linux` / `initrd` 命令追加层。
+  （如 casper `live-media=/dev/loop7`、dracut `root=live:`），不依赖 findiso/fromiso 之类
+  非原生补丁机制；体系差异收敛在 helper 的 `linux` / `initrd` 命令追加层。casper 族
+  会丢弃 ISO 原生的 `iso-scan/filename=`/`live-media=`，统一改为 `live-media=/dev/loop7`
+  （直接挂载 helper 建立的只读 `/dev/loop7`，避免 rw 挂载源分区和可写 loop）。
 
 ### initrd 阶段：脚本检测 + 按需注入块设备映射模块（loop / dm），把 ISO 挂成虚拟光驱
 
@@ -113,10 +115,11 @@ mboot 要的是用块设备映射注入（loop / dm 组合）做归一化，摆�
   完全零差异**：用户空间无法把 loop/dm 块设备变成真正的光驱（`/dev/sr*` 由 SCSI 子系统按
   INQUIRY 类型枚举、`GENHD_FL_CD` 由驱动侧置位），udev 符号链接/`ID_CDROM` 化妆只对
   「字面扫 `/dev/sr*` 或按 LABEL」一类脚本有效，对按设备类型过滤或走「引导器传设备参数」
-  的体系无效。残余差异的收敛方式：casper 系投递其原生 `iso-scan/filename=`（内建 loop
-  消费），dracut 系投递 `root=live:`、archiso 投递 `archisodevice=`——即「统一设备化步骤
-  + 少量按脚本体系的引导参数」；主体参数由 ISO 配置原生执行提供，helper 仅在 `linux`
-  命令追加每族一个原生介质定位参数，投递点与参数形态待验证。
+  的体系无效。残余差异的收敛方式：casper 系投递 `live-media=/dev/loop7`（直接挂载
+  helper 建立的只读 `/dev/loop7`；不使用会令 casper 以 rw 挂载源分区并建立可写 loop 的
+  `iso-scan/filename=`），dracut 系投递 `root=live:`、archiso 投递 `archisodevice=`——
+  即「统一设备化步骤 + 少量按脚本体系的引导参数」；主体参数由 ISO 配置原生执行提供，
+  helper 仅在 `linux` 命令追加每族一个原生介质定位参数。
   可写层机制也不一（Fedora 系 dm-snapshot、Ubuntu/Debian 系 overlayfs），待验证。
 - ISO 原生菜单中非 Linux 入口（`chainloader` 类、依赖 BIOS/CD 语义的项）在 helper 环境下
   的等价性需按实际 ISO 清单验证后界定（部分入口无对应语义时如何呈现，待定）。
