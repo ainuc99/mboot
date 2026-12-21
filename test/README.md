@@ -291,6 +291,25 @@ mboot: fail code=E12 detail=partition not found
 只靠 `mboot_udev_coldplug` 也能加载 AHCI、找到 NTFS 分区并完成只读挂载与 loop7 建立，
 且临时 udevd 退出干净、不影响 Mint 自己的 udev 初始化。
 
+## USB 存储承载盘 LiveCD 验证（2026-12-21）
+
+环境：QEMU 11.0.2 + KVM + 系统 OVMF，`-machine q35` +
+`-device qemu-xhci,id=xhci -device usb-storage,bus=xhci.0,drive=hd0,bootindex=0`；
+**仅挂一块 USB 存储盘**（无 IDE/AHCI/NVMe 盘）。承载盘为
+`MWVD-TEST/mint27-ntfs-test.qcow2` 覆盖层（p1 vfat ESP：固件 1.8.26065 +
+最新签名 `MBT.HPR`；p2 NTFS：`linuxmint-27-cinnamon-64bit.iso` + Mint 27 livecd 菜单项）。
+
+| 场景 | 结果 | 证据 |
+|------|------|------|
+| 云固件 USB 引导 + BootUI 菜单 | **PASS** | OVMF 从 USB xHCI 盘 ESP 启动 `BOOTX64.EFI` → `MW.x64.efi`；BootUI 菜单约 9.7s 出现并选中 Linux Mint 27 条目 |
+| Mint 27 LiveCD（USB 盘，调试 HPR） | **PASS** | 串口 `mboot:` 日志 `evt=rdinit_start family=casper → evt=loop tier=1 → evt=fs type=ntfs-3g → evt=loop_ready dev=/dev/loop7 → evt=rdinit_done`；进入桌面/串口登录；客机 `lsblk` 显示 `sda 35.2G disk usb`（p1 vfat/p2 ntfs/p3），`loop0`/`loop7` `RO=1`；`dmesg` 有 `xhci_hcd`、`usb-storage 2-1:1.0`、`sd 6:0:0:0 [sda]`，无 I/O error |
+| 签名发布 `MBT.HPR`（`build/MBT.HPR`，md5 `95f697a61dfd727f135285679cd7721b`）USB 启动 | **PASS** | 同样进入 Mint 27 LiveCD 桌面（QEMU 截图确认） |
+| USB LiveCD 内重启 | **PASS** | `sudo systemctl reboot` 后约 10.2s 回到 BootUI 菜单；无 loop0/loop7 I/O error；菜单超时二次自动启动亦完成 `evt=rdinit_done` |
+
+说明：本结果验证的是云固件 BootUI + mboot LiveCD 的 USB 存储承载路径（USB xHCI +
+QEMU `usb-storage` BOT）；`MWVD-TEST/README.md` §3 关于 Windows boot 阶段 `usbstor`
+三层栈不启动的结论不受影响。
+
 ## 待办
 
 （无）
