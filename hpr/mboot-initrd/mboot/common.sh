@@ -92,9 +92,9 @@ mboot_mount_source() {
 }
 
 mboot_wait_device() {
-  _uuid="$1"; _i=0
+  _uuid="$1"; _tries="${2:-20}"; _i=0
   [ -n "$_uuid" ] || return 0
-  while [ "$_i" -lt 20 ]; do
+  while [ "$_i" -lt "$_tries" ]; do
     _d=$(blkid -U "$_uuid" 2>/dev/null)
     [ -n "$_d" ] && { printf '%s' "$_d"; return 0; }
     if [ -e "/dev/disk/by-uuid/$_uuid" ]; then
@@ -103,6 +103,83 @@ mboot_wait_device() {
     sleep 0.5; _i=$((_i + 1))
   done
   return 0
+}
+
+mboot_wait_block() {
+  _tries="${1:-40}"; _i=0
+  while [ "$_i" -lt "$_tries" ]; do
+    for _d in /sys/class/block/*; do
+      _n=${_d##*/}
+      case "$_n" in loop*|ram*|fd*|sr*|zram*) continue ;; esac
+      [ -b "/dev/$_n" ] && return 0
+    done
+    sleep 0.5; _i=$((_i + 1))
+  done
+  return 1
+}
+
+# On real hardware the distro initramfs's udev has not run yet when this
+# rdinit wrapper executes.  Systemd-udevd coldplug loads the actual controller
+# driver by modalias (VMD, USB UAS, RAID, MMC, ...), then we stop udevd so the
+# distro's own init can start it normally later.
+mboot_udev_coldplug() {
+  _ua=""; _ud=""
+  for _p in /usr/bin/udevadm /bin/udevadm /sbin/udevadm /usr/sbin/udevadm; do
+    [ -x "$_p" ] && { _ua="$_p"; break; }
+  done
+  for _p in /usr/lib/systemd/systemd-udevd /lib/systemd/systemd-udevd \
+            /sbin/udevd /usr/sbin/udevd; do
+    [ -x "$_p" ] && { _ud="$_p"; break; }
+  done
+  if [ -z "$_ua" ] || [ -z "$_ud" ]; then
+    mboot_log "evt=udev unavailable"
+    return 1
+  fi
+  [ -w /sys/kernel/uevent_helper ] && echo > /sys/kernel/uevent_helper 2>/dev/null
+  SYSTEMD_LOG_LEVEL=warning "$_ud" --daemon --resolve-names=never >/dev/null 2>&1
+  _i=0
+  while [ "$_i" -lt 30 ]; do
+    [ -S /run/udev/control ] && break
+    sleep 0.1; _i=$((_i + 1))
+  done
+  if [ ! -S /run/udev/control ]; then
+    mboot_log "evt=udev start failed"
+    return 1
+  fi
+  "$_ua" trigger --type=subsystems --action=add 2>/dev/null
+  "$_ua" trigger --type=devices --action=add 2>/dev/null
+  "$_ua" settle --timeout=15 2>/dev/null
+  "$_ua" control --exit 2>/dev/null
+  _i=0
+  while [ "$_i" -lt 30 ] && [ -S /run/udev/control ]; do
+    sleep 0.1; _i=$((_i + 1))
+  done
+  if [ -S /run/udev/control ]; then
+    for _p in /proc/[0-9]*; do
+      [ "$(cat "$_p/comm" 2>/dev/null)" = "systemd-udevd" ] && \
+        kill -TERM "${_p##*/}" 2>/dev/null
+    done
+    sleep 0.5
+  fi
+  mboot_log "evt=udev coldplug done"
+  return 0
+}
+
+mboot_diag() {
+  _list=""
+  for _d in /sys/class/block/*; do
+    _n=${_d##*/}
+    case "$_n" in loop*|ram*|fd*|sr*|zram*) continue ;; esac
+    _list="$_list $_n"
+  done
+  mboot_log "evt=diag blocks=${_list# } uuid=$1 iso=$2"
+  for _n in $_list; do
+    [ -b "/dev/$_n" ] || continue
+    _t=$(blkid -o value -s TYPE "/dev/$_n" 2>/dev/null)
+    [ -n "$_t" ] || continue
+    _u=$(blkid -o value -s UUID "/dev/$_n" 2>/dev/null)
+    mboot_log "evt=diag dev=/dev/$_n type=$_t uuid=$_u"
+  done
 }
 
 mboot_scan_by_file() {
@@ -167,22 +244,35 @@ mboot_main() {
   mboot_log "evt=rdinit_start family=$_fam"
 
   # Storage drivers may be modules loaded later by udev (e.g. Ubuntu casper);
-  # preload common ones and wait briefly for block devices.
-  for _m in ahci libahci ata_piix sd_mod scsi_mod usb-storage xhci_pci xhci_hcd \
-            virtio_blk virtio_pci nvme nvme_core; do
+  # preload common ones, then use a bounded udev coldplug if needed for real
+  # hardware controllers (VMD, USB UAS, RAID, MMC, ...).
+  for _m in ahci libahci ata_piix ata_generic sd_mod scsi_mod \
+            usb-storage uas xhci_pci xhci_hcd xhci_pci_renesas \
+            ehci_pci ehci_hcd ohci_pci uhci_hcd \
+            vmd nvme nvme_core virtio_blk virtio_pci virtio_scsi \
+            megaraid_sas mpt3sas smartpqi hpsa isci pm80xx aacraid \
+            sdhci sdhci_pci sdhci_acpi mmc_core mmc_block rtsx_pci_sdmmc; do
     modprobe "$_m" 2>/dev/null
-  done
-  _i=0
-  while [ "$_i" -lt 20 ]; do
-    _lines=$(wc -l < /proc/partitions 2>/dev/null)
-    [ "${_lines:-0}" -gt 1 ] && break
-    sleep 0.5; _i=$((_i + 1))
   done
 
   mboot_ensure_loop
-  _dev=$(mboot_wait_device "$_uuid")
-  [ -n "$_dev" ] || _dev=$(mboot_scan_by_file "$_iso")
-  [ -n "$_dev" ] || mboot_fail E12 "partition not found"
+  _dev=""
+  if [ -n "$_uuid" ]; then
+    _dev=$(mboot_wait_device "$_uuid" 8)
+  else
+    _dev=$(mboot_scan_by_file "$_iso")
+  fi
+  if [ -z "$_dev" ]; then
+    mboot_udev_coldplug
+    if [ -n "$_uuid" ]; then
+      _dev=$(mboot_wait_device "$_uuid" 60)
+    fi
+    if [ -z "$_dev" ]; then
+      mboot_wait_block 40
+      _dev=$(mboot_scan_by_file "$_iso")
+    fi
+  fi
+  [ -n "$_dev" ] || { mboot_diag "$_uuid" "$_iso"; mboot_fail E12 "partition not found"; }
   mboot_mount_source "$_dev" "$MBOOT_MNT"
   mboot_attach_iso "$MBOOT_MNT" "$_iso"
   umount "$MBOOT_MNT" 2>/dev/null

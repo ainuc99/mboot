@@ -394,18 +394,55 @@ ensure_loop():
     mboot_fail(E03, "loop unavailable")
 ```
 
-**分区与文件系统**
+**早阶段设备发现（rdinit 先于发行版 udev 冷插拔）**
+
+`rdinit=/mboot/init` 在发行版 init 的 `init-top/udev` 之前运行，此时只有内核内置或
+mboot 显式 `modprobe` 的驱动可用。真实硬件上 Mint 27 的存储控制器驱动（VMD、USB UAS、
+RAID、MMC 等）平时由发行版 udev 按 modalias 加载，包装器若不补这步就会在
+`/dev/loop7` 建立前报 E12（物理机 Mint 27 NTFS，2026-12-21）。实际流程：
 
 ```
-wait_for_device(uuid, isopath):
-    i=0
-    while [ $i -lt 20 ]; do
-        if [ -n "$uuid" ]; then
-            d=$(blkid -U "$uuid" 2>/dev/null); [ -n "$d" ] && return "$d"
+device_discovery(uuid, isopath):
+    preload_storage_drivers()                # ahci/libahci/ata_piix/ata_generic/sd_mod/scsi_mod,
+                                             # usb-storage/uas/xhci/ehci/ohci/uhci,
+                                             # vmd/nvme/nvme_core, virtio_blk/pci/scsi,
+                                             # megaraid_sas/mpt3sas/smartpqi/hpsa/isci/pm80xx/aacraid,
+                                             # sdhci*/mmc_core/mmc_block/rtsx_pci_sdmmc
+    ensure_loop()
+    dev = (uuid 非空) ? wait_device(uuid, 8) : scan_by_file(isopath)   # 快路径 4s
+    if [ -z "$dev" ]; then
+        udev_coldplug()                      # 有界 udev 冷插拔（见下）
+        [ -n "$uuid" ] && dev = wait_device(uuid, 60)                  # 30s
+        if [ -z "$dev" ]; then
+            wait_block(40)                   # 等任一真实块设备（排除 loop/ram/fd/sr/zram，20s）
+            dev = scan_by_file(isopath)
         fi
+    fi
+    [ -n "$dev" ] || { diag(uuid, isopath); fail(E12, "partition not found"); }
+
+udev_coldplug():
+    # 仅当 initrd 同时具备 udevadm 与 systemd-udevd 时执行；不依赖发行版 init
+    systemd-udevd --daemon --resolve-names=never
+    wait /run/udev/control（≤3s），失败记 evt=udev start failed
+    udevadm trigger --type=subsystems --action=add
+    udevadm trigger --type=devices --action=add
+    udevadm settle --timeout=15
+    udevadm control --exit                 # 退出临时 udevd，把 udev 交还发行版 init
+    wait /run/udev/control 消失（≤3s），否则 TERM systemd-udevd 兜底
+    log("evt=udev coldplug done")
+
+wait_device(uuid, tries):
+    i=0
+    while [ $i -lt $tries ]; do
+        d=$(blkid -U "$uuid" 2>/dev/null); [ -n "$d" ] && return "$d"
+        if [ -e "/dev/disk/by-uuid/$uuid" ]; then readlink -f ... && return; fi
         sleep 0.5; i=$((i+1))
     done
-    return ""                                # 交给 locate_partition 做文件扫描兜底
+    return ""
+
+diag(uuid, isopath):
+    log("evt=diag blocks=<非 loop/ram/fd/sr/zram 块设备列表> uuid=$uuid iso=$isopath")
+    for each block: log("evt=diag dev=/dev/<n> type=<blkid TYPE> uuid=<blkid UUID>")
 
 locate_partition(uuid, isopath):
     if [ -n "$uuid" ]; then
@@ -443,8 +480,9 @@ attach_iso(mnt, isopath):
 - `/dev/loop7` 为**保留索引**（dracut/archiso 参数引用）；若节点不存在，先尝试
   `LOOP_CTL_ADD`（`losetup -f` 循环分配）至 7；仍失败 ⇒ `E03`。
 - 扫描有界：候选 ≤16、单次挂载尝试 ≤3 秒；超时/失败即 `E02/E12`。
-- **底层存储约束**：ISO 所在分区须位于目标内核自带驱动的真实存储（AHCI/NVMe/USB 等）；
-  固件虚拟盘（VHDX 容器）内的 ISO 首版不支持。
+- **底层存储约束**：ISO 所在分区须位于目标内核/initrd 有驱动的真实存储（AHCI/NVMe/
+  USB/RAID/MMC 等）；rdinit 阶段先预加载常见控制器驱动，未覆盖的控制器由
+  `udev_coldplug` 按 modalias 加载（见上）；固件虚拟盘（VHDX 容器）内的 ISO 首版不支持。
 - **只读挂载与 casper 协调**：源分区始终只读；NTFS 无内核模块时允许用 initrd 自带
   的 ntfs-3g（`/sbin/mount.ntfs`）做**只读 FUSE** 兜底（不引入外部模块/二进制）。
   casper 族只消费 `live-media=/dev/loop7`（见 §4.1），不投递 `iso-scan/filename=`，
@@ -578,6 +616,8 @@ mboot_main():
 | `evt=append` | `family=<f> keys=<list>` | linux 参数追加 |
 | `evt=rdinit_start` / `evt=rdinit_done` | `family=<f>` | 包装器入口/完成 |
 | `evt=loop` | `tier=<1|2>` | loop 就绪 |
+| `evt=udev` | `unavailable` / `start failed` / `coldplug done` | 快路径未命中时的 udev 冷插拔结果 |
+| `evt=diag` | `blocks=… uuid=… iso=…` / `dev=… type=… uuid=…` | E12 前的设备/UUID 诊断 |
 | `evt=fs` | `type=<fstype>` | 源分区挂载成功 |
 | `evt=loop_ready` | `dev=/dev/loop7` | ISO 设备化成功 |
 | `evt=alias_ready` | `label=<l>` | v1.x 别名建立 |
@@ -605,7 +645,8 @@ mboot_main():
 | 10 | M2 收口：调试开关显式化、E02/E04 失败用例、三族回归矩阵 | 已完成（2026-12-19，见 `test/README.md`） |
 | 11 | M4 Windows：wimboot + mountiso 进入 Setup（Win11 26H2）；Win10 21H2 越过分区选择进入文件复制（40% 后停止，后续为 Windows 自身流程） | 已完成（2026-12-19，见 `test/README.md`） |
 | 12 | 真实固件（MWVD-TEST）LiveCD：菜单加载 MBT.HPR → wimboot → Win10 Setup 语言页；固件 LiveCD helper 名已统一为 `MBT.HPR`（26065 起；旧版为 `MultiOS.HPR`） | 已完成（2026-12-19 首测 / 2026-12-21 统一，见 `test/README.md`） |
-| 13 | casper × NTFS（Mint 27）+ 正常重启：`live-media=/dev/loop7` 双只读 loop、ntfs-3g 只读兜底；重启无 loop I/O 错误、不卡关机 | 已完成（2026-12-20，真实固件 BootUI + QEMU KVM，见 `test/README.md`） |
+| 13 | casper × NTFS（Mint 27）+ 正常重启：`live-media=/dev/loop7` 双只读 loop、ntfs-3g 只读兜底；
+| 16 | 真实物理机 Mint 27 NTFS E12（rdinit 早于 udev）：预加载扩展 + 有界 udev 冷插拔 + E12 设备诊断 | QEMU 快路径/强制 udev 路径 + 四发行版回归已通过；物理机待复测（新诊断行可定位剩余问题） |重启无 loop I/O 错误、不卡关机 | 已完成（2026-12-20，真实固件 BootUI + QEMU KVM，见 `test/README.md`） |
 | 14 | Arch/Fedora/Ubuntu 云固件环境复核：三族均无类似 loop0 写/flush 错误（Fedora dmsquash 全只读；Ubuntu casper 已走 `live-media`；Arch 原生 `img_dev`/`img_loop` 路径只读接管） | 已完成（2026-12-21，云固件 BootUI 启动+重启，见 `test/README.md`） |
 | 15 | Win11 完整安装（TPM 2.0）：物理机实测通过（此前 QEMU 无 TPM 停在兼容性检查） | 已完成（2026-12-21，用户确认） |
 

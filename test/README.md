@@ -147,8 +147,10 @@ Fedora 45 LiveCD（真实固件）：
 
 - **cpio 必须含目录条目**：用 `find . -type f` 打包时缺少 `./mboot/`，内核解包后
   `/mboot` 不存在，`rdinit=/mboot/init` 检查失败（`check access ... -2`）。
-- **Ubuntu 在 rdinit 阶段没有块设备**：`/proc/partitions` 只有表头；包装器需预加载
-  `ahci/libahci/sd_mod/...` 等存储驱动并有界等待（Fedora/Arch 不受影响）。
+- **Ubuntu 在 rdinit 阶段没有块设备**：包装器先于发行版 `init-top/udev` 运行，需预加载
+  常见存储控制器驱动并等待真实块设备/UUID（旧 `wc -l /proc/partitions > 1` 会被内置 loop
+  立即满足而失效）；真实硬件缺失驱动时（VMD/USB UAS/RAID/MMC 等）由有界
+  `udev_coldplug` 按 modalias 补加载（2026-12-21 物理机 Mint 27 NTFS E12 修复）。
 - **族识别用目录**：Ubuntu 26.04 的 casper squashfs 文件名已变化，按 `/casper`、
   `/LiveOS`、`/arch` 目录判断。
 - **Arch 无 `grub.cfg`**：仅 `boot/grub/loopback.cfg`，需作为配置回退执行（依赖
@@ -238,6 +240,56 @@ NTFS 数据分区 p2（临时目录中删去 overlay 内 Mint ISO 后换入目�
 的原生 `img_dev`/`img_loop` 与 casper `iso-scan` 同属机制 B 原生路径，但 archiso 全程
 只读，无写风险；如后续要求 archiso 也消费 mboot 的 loop7，可剥离 `img_dev`/`img_loop`
 走 `archisodevice=/dev/loop7`（需再回归）。
+
+## 物理机 Mint 27 NTFS E12 修复（2026-12-21）
+
+### 现象
+
+真实物理机测试 Mint 27 ISO（载体盘 NTFS）失败于 mboot 包装器：
+
+```
+mboot: evt=rdinit_start family=casper
+mboot: evt=loop tier=1
+mboot: fail code=E12 detail=partition not found
+```
+
+同一 ISO/修复在 QEMU（AHCI 盘）环境通过，未暴露该问题。
+
+### 根因
+
+- `rdinit=/mboot/init` 先于 Mint `/init` 的 `init-top/udev` 运行；Mint initrd 的存储驱动
+  多为模块（`ahci`、`vmd`、`nvme`、`uas`、RAID、MMC 等），`/conf/modules` 仅含
+  raid/linear/efivarfs，控制器冷插拔由 udev 按 modalias 完成。
+- 旧包装器只 `modprobe` 少量固定模块（`ahci libahci ata_piix sd_mod scsi_mod usb-storage
+  xhci_pci xhci_hcd virtio_blk virtio_pci nvme nvme_core`），缺少 `vmd`（Intel VMD/NVMe）、
+  `uas` 等真实硬件所需驱动；旧等待条件 `wc -l /proc/partitions > 1` 又会被内核内置
+  `loop0..7` 立即满足，实际没有等待设备枚举。
+- 控制器驱动未加载 ⇒ 看不到目标分区 ⇒ `mboot_wait_device` 与文件扫描均失败 ⇒ E12。
+
+### 修复（`hpr/mboot-initrd/mboot/common.sh`）
+
+- 预加载列表扩展为常见真实存储控制器：AHCI/IDE、NVMe、VMD、USB（uhci/ohci/ehci/xhci/
+  usb-storage/uas）、virtio-blk/scsi、megaraid_sas/mpt3sas/smartpqi/hpsa/isci/pm80xx/aacraid、
+  sdhci*/mmc_core/mmc_block/rtsx_pci_sdmmc。
+- `mboot_wait_device` 增加尝试次数参数；快路径 8 次（4s）。未命中时执行有界
+  `mboot_udev_coldplug`（`systemd-udevd --daemon` → `udevadm trigger` subsystems/devices
+  → `udevadm settle --timeout=15` → `udevadm control --exit` 并等待退出），再按 UUID
+  等 60 次（30s）；之后 `mboot_wait_block`（40 次=20s，排除 loop/ram/fd/sr/zram）等待
+  真实块设备再扫描。
+- E12 前新增 `mboot_diag`：输出 `evt=diag blocks=... uuid=... iso=...` 与每个分区
+  `evt=diag dev=/dev/... type=... uuid=...`（无串口也能在控制台看到）。
+
+### 验证（QEMU 云固件 BootUI 26065 + KVM，NTFS p2）
+
+| 场景 | 结果 | 证据 |
+|------|------|------|
+| Mint 27 最终代码快路径 | **PASS** | 日志 `rdinit_start → loop tier=1 → fs type=ntfs-3g → loop_ready → rdinit_done`（无 `evt=udev`）；启动到桌面/串口登录 |
+| Mint 27 强制 udev 路径（测试临时跳过预加载与快路径，仅走 `mboot_udev_coldplug`） | **PASS** | 日志 `evt=udev coldplug done`（约 5.25s）→ `evt=fs type=ntfs-3g` → `evt=loop_ready` → `evt=rdinit_done`；由 udev 按 modalias 加载 `ahci` 并找到 NTFS；进入 Mint 后仅 Mint 自身 `systemd-udevd` 存活（active），`dmesg` I/O error=0 |
+| Ubuntu 26.04.1 / Fedora 45 / Arch 2026.11.01 回归 | **PASS** | 三族快路径均成功（`evt=fs type=ntfs-3g` / `ntfs3`），无 loop I/O 错误 |
+
+强制 udev 路径直接验证了真实硬件缺失预加载驱动时的机制：取消预加载/快路径后，
+只靠 `mboot_udev_coldplug` 也能加载 AHCI、找到 NTFS 分区并完成只读挂载与 loop7 建立，
+且临时 udevd 退出干净、不影响 Mint 自己的 udev 初始化。
 
 ## 待办
 

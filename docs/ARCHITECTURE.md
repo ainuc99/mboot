@@ -303,14 +303,19 @@ mount 源分区（只读；NTFS 无内核模块且 initrd 带 ntfs-3g 时回退�
 - 分区定位用文件系统 UUID（grub 期 `probe --fs-uuid "${vroot}"` → `mboot.fs_uuid`）与
   文件路径；**不要**把 `vd.cfg` 的 `vpartuuid` 传给 Linux 侧（那是 PARTUUID 命名空间，
   `blkid -U` 不认）。`fs_uuid` 为空时按文件存在性有界扫描。
-- **底层存储必须被目标内核识别**：ISO 所在分区须位于目标内核自带驱动的真实存储上；
-  固件虚拟盘（VHDX 容器）内的 ISO 首版不支持。
+- **底层存储必须被目标内核/initrd 识别**：ISO 所在分区须位于目标内核/initrd 有驱动
+  的真实存储上；`rdinit` 包装器先于发行版 udev 运行，因此 mboot 预加载常见存储控制器
+  驱动（AHCI/NVMe/VMD/USB UAS/RAID/MMC 等），未命中时有界启动 `systemd-udevd` 冷插拔
+  按 modalias 加载后再退出，失败前输出 `evt=diag` 设备/UUID 诊断。固件虚拟盘（VHDX
+  容器）内的 ISO 首版不支持。
 - 所有挂载只读，不回写用户分区。
 
 ### 5.6 稳健性与诊断
 
 - 扫描有界：候选设备上限 + 超时；失败立即报告，不无限等待。
-- 日志统一 `mboot:` 前缀；`mboot.debug=1` 提升详细度。
+- 日志统一 `mboot:` 前缀；`mboot.debug=1` 提升详细度。E12 前用 `evt=diag` 打印
+  非 loop/ram/fd/sr/zram 块设备列表及各分区 `blkid` 的 `type`/`uuid`（无需串口即可在
+  控制台看到），用于区分“驱动未加载（blocks 为空）”与“UUID/文件系统不匹配”。
 - 载荷不修改 ISO、不修改 ISO 原 initrd 内容（仅前置叠加）。
 
 ## 6. 与云固件的集成
