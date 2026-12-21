@@ -32,7 +32,7 @@
 
 ### 2.1 镜像
 
-- 与现有 `WIN.HPR` / `MultiOS.HPR` 同形态：GPT 磁盘镜像，单 EFI System Partition。
+- 与现有 `WIN.HPR` 等同形态：GPT 磁盘镜像，单 EFI System Partition。
 - 默认 8MB：ESP 7MB、FAT16（1KB 簇）、p1 从 128 扇区开始；需要更大 ESP 时用
   `ESP_MB`/`HPR_MB`/`ESP_START` 覆盖。
 - 内嵌三份 EFI：`EFI/BOOT/BOOTX64.EFI`（运行基线）、`BOOTIA32.EFI`、
@@ -158,7 +158,8 @@ Windows 安装介质的主文件树在 **UDF**（其 ISO9660 视图只有 `readm
 随 HPR 发布（按 GRUB 平台目录分开放置）；进入 Windows 分支后先 `insmod udf`
 （运行时注册，探测顺序在 iso9660 之前），再
 `loopback`。实测（2026-12-19，Win11 26H2）Setup 能列出 ISO 所在数据分区并进入安装界面
-（后续被 Win11 的 TPM 检查阻断，属环境门槛）。
+（QEMU 无 TPM 时被 Win11 的 TPM 检查阻断，属环境门槛；2026-12-21 物理机 TPM 2.0
+环境完整安装通过）。
 
 ```
 windows_boot():                    # 调用前：mboot_mode=windows，root=${vroot}，
@@ -191,15 +192,18 @@ windows_boot():                    # 调用前：mboot_mode=windows，root=${vro
   **目标盘在前（disk 0）+ helper/ISO 盘在后（disk 1）** 的双盘布局，或使用无
   `autounattend.xml` 的 ISO。
 
-**固件 LiveCD 契约（2026-12-19 实测）**：
+**固件 LiveCD 契约（2026-12-21 更新，对应固件 26065）**：
 
-- BootUI 对 `bootmode livecd` + `vdtype iso` **固定文件名**为
-  `\EFI\MW\Helper\MultiOS.HPR`，但菜单的 `helper` 字段决定**从哪个卷取该文件**：
-  不写 `helper` 时卷是固件自身 ESP；写 `helper "MultiOS.HPR"` 时卷是 ISO 所在卷。
-  随后 BootUI 把 `vd.cfg` 写入该 helper ESP 的 `/grub/vd.cfg`。
-- 因此不改 BootUI 时，MBT.HPR 必须以 `MultiOS.HPR` 的名字放到 ISO 卷，且菜单条目
-  必须写 `helper "MultiOS.HPR"`；若把 ISO 放第二块盘，其 `vd.config` 不会进入
-  BootUI 菜单（本测试环境实测，卷不在 UI 列表），需把 ISO/helper 放到引导盘的数据分区。
+- BootUI 对 `bootmode livecd` + `vdtype iso/raw` 固定 helper 文件名为
+  `\EFI\MW\Helper\MBT.HPR`（`MwBootLib.h` 的 `EMBED_HELPER_LIVECD_FILE`），
+  随后把 `vd.cfg` 写入该 helper ESP 的 `/grub/vd.cfg`。
+- 菜单 / `vd.config` 的 `helper` 字段决定**从哪个卷取该文件**：写了（如
+  `helper "MBT.HPR"`）则从 ISO 所在卷取；不写则从固件自身 ESP 取。LiveCD 路径下
+  文件名由固件固定，字段值不决定文件名。
+- 2026-12-19 旧固件曾固定 `MultiOS.HPR`（需以该名部署并写
+  `helper "MultiOS.HPR"`）；当前固件与发布模板已统一为 `MBT.HPR`，该临时约束解除。
+- 若把 ISO 放第二块盘，其 `vd.config` 不会进入 BootUI 菜单（本测试环境实测，卷不在
+  UI 列表），需把 ISO/helper 放到引导盘的数据分区。
 - **静默 wimboot**：为不覆盖固件 BootUI 进度画面，使用本地 fork 的 wimboot
   （v2.8.0 + MultiOS 4 patch，仅删除 `efi_main` 欢迎横幅；GPLv2+，源码随
   `hpr/tools/wimboot-v2.8.0-1/`）。`embedded.cfg` 保持空文件：GRUB 会把嵌入配置中的
@@ -513,7 +517,7 @@ mboot_main():
 - `vd.cfg`：字段与格式见 §3.1；动态生成、不持久化；多 ISO 由菜单多条目实现（每次启动
   各自的 `vd.cfg`）。
 - `menu.config` 的 `helper` 条目选择 `MBT.HPR`；缺省走代码内嵌默认（不影响
-  `WIN.HPR` / `MultiOS.HPR`）。
+  `WIN.HPR` 等其它 helper）。
 - 发布：`MBT.HPR` 纳入现有签名清单（R7）；SB 不支持（部署需 SB 关闭）。
 - 版本：镜像内 `/mboot/version` 标记载荷协议版本；`mboot.*` 键今后只增不改语义。
 
@@ -600,9 +604,10 @@ mboot_main():
 | 9 | M1 端到端（Fedora/Arch/Ubuntu）已通过；结果与固定版本见 `test/ISO-MATRIX.md` | 已完成（2026-12-19） |
 | 10 | M2 收口：调试开关显式化、E02/E04 失败用例、三族回归矩阵 | 已完成（2026-12-19，见 `test/README.md`） |
 | 11 | M4 Windows：wimboot + mountiso 进入 Setup（Win11 26H2）；Win10 21H2 越过分区选择进入文件复制（40% 后停止，后续为 Windows 自身流程） | 已完成（2026-12-19，见 `test/README.md`） |
-| 12 | 真实固件（MWVD-TEST）LiveCD：菜单加载 MultiOS.HPR(=MBT.HPR) → wimboot → Win10 Setup 语言页；固件 LiveCD helper 名固定为 MultiOS.HPR | 已完成（2026-12-19，见 `test/README.md`） |
+| 12 | 真实固件（MWVD-TEST）LiveCD：菜单加载 MBT.HPR → wimboot → Win10 Setup 语言页；固件 LiveCD helper 名已统一为 `MBT.HPR`（26065 起；旧版为 `MultiOS.HPR`） | 已完成（2026-12-19 首测 / 2026-12-21 统一，见 `test/README.md`） |
 | 13 | casper × NTFS（Mint 27）+ 正常重启：`live-media=/dev/loop7` 双只读 loop、ntfs-3g 只读兜底；重启无 loop I/O 错误、不卡关机 | 已完成（2026-12-20，真实固件 BootUI + QEMU KVM，见 `test/README.md`） |
 | 14 | Arch/Fedora/Ubuntu 云固件环境复核：三族均无类似 loop0 写/flush 错误（Fedora dmsquash 全只读；Ubuntu casper 已走 `live-media`；Arch 原生 `img_dev`/`img_loop` 路径只读接管） | 已完成（2026-12-21，云固件 BootUI 启动+重启，见 `test/README.md`） |
+| 15 | Win11 完整安装（TPM 2.0）：物理机实测通过（此前 QEMU 无 TPM 停在兼容性检查） | 已完成（2026-12-21，用户确认） |
 
 ## 附录 A：参数键汇总
 

@@ -1,4 +1,4 @@
-# mboot 测试环境与 M1/M2 结果（2026-12-19）
+# mboot 测试环境与 M1/M2/M4 结果（更新至 2026-12-21）
 
 ## 环境
 
@@ -78,7 +78,7 @@
 | wimboot 引导 | **通过** | Win11 26H2 商业版/LTSC：`wimboot v2.8.0` → `Loading files...` → Windows 11 安装程序界面 |
 | mountiso 呈现 ISO | **通过**（LTSC 用例） | Setup 分区页能看到“磁盘 1 分区 2: MBOOTDATA 5.6GB”，即 ISO 所在介质 |
 | 实际部署 | **通过（Win10 21H2）** | 越过选择分区，进入“正在准备要安装的文件”，文件复制到 40%（截图 `build/win10-final.png`） |
-| Win11 继续安装 | 未继续 | Win11 要求 TPM 2.0；本轮不装 `swtpm`，停在兼容性检查（与 mboot 无关） |
+| Win11 完整安装 | **通过（物理机 TPM 2.0）** | 物理机 TPM 2.0 环境完整安装成功（2026-12-21 确认）；此前 QEMU 无 TPM 时停在兼容性检查，与 mboot 无关 |
 
 - 验收 ISO：`zh-cn_windows_11_business_editions_version_26h2_x64_dvd_74d48a06.iso`
   （**根目录无 `autounattend.xml`**，SHA256 见 `ISO-MATRIX.md`）。
@@ -106,8 +106,9 @@
 用 `/mwvm/MWVD-TEST/MWVD-TEST-BASE.img` 的 qcow2 覆盖层启动，不改母盘：
 
 - p1 `EFI/MW/MW.efi`：原固件；`mw.config` 的 `timeout` 改为 30，便于选菜单。
-- p2（NTFS，`MWVD-TEST`）：放 `\ISO\<Win10 ISO>` 与
-  `\EFI\MW\Helper\MultiOS.HPR`（内容 = `build/MBT-fw.hpr`），并在根 `vd.config`
+- p2（NTFS，`MWVD-TEST`）：放 `\ISO\<Win10 ISO>` 与 helper（2026-12-19 时旧
+  固件固定名为 `\EFI\MW\Helper\MultiOS.HPR`；现行 26065 已改为
+  `\EFI\MW\Helper\MBT.HPR`，内容 = `build/MBT-fw.hpr`），并在根 `vd.config`
   追加条目：
   `vdtype iso` / `ostype windows` / `bootmode livecd`。
 - 结果：固件菜单出现 “Windows 10 21H2 ISO (mboot)” → 加载辅助启动镜像 →
@@ -121,18 +122,23 @@
 
 Fedora 45 LiveCD（真实固件）：
 
-- p2 `vd.config` 的 Fedora 条目**必须写 `helper "MultiOS.HPR"`**。LiveCD 路径虽然把
-  文件名固定为 `MultiOS.HPR`，但 `helper` 字段决定从哪个卷取该文件：
-  不写时固件用 p1 ESP 的原版 MultiOS.HPR → Fedora 自己的 GRUB 2.13 shell；
-  写上后从 ISO 所在 p2 取 MBT.HPR → mboot 执行 Fedora 原生菜单 → LiveCD 桌面
-  （证据：`build/fw-fedora-live2.png`）。
+- 现行固件（26065 起）的 LiveCD 路径固定 helper 文件名为
+  `\EFI\MW\Helper\MBT.HPR`；`vd.config` 条目写 `helper "MBT.HPR"` 时从 ISO
+  所在卷 p2 取 → mboot 执行 Fedora 原生菜单 → LiveCD 桌面（证据：
+  `build/fw-fedora-live2.png`）。不写 `helper` 时从固件自身 ESP 取 `MBT.HPR`。
+  2026-12-19 旧固件固定 `MultiOS.HPR`，需以该名部署并写 `helper "MultiOS.HPR"`；
+  该临时约束已随固件切换解除。
 
-固件契约（实测 + 源码）：
+固件契约（实测 + 源码，2026-12-21 更新）：
 
-- `bootmode livecd` + `vdtype iso` 时，BootUI **固定从 ISO 所在卷**加载
-  `\EFI\MW\Helper\MultiOS.HPR`（`HelperBoot.c` / `MwBootLib.h`），菜单 `helper`
-  字段在这条路径被覆盖；并把 `vd.cfg` 写入 helper ESP 的 `/grub/vd.cfg`。
-  因此“不改 BootUI”的前提下，MBT.HPR 必须以 `MultiOS.HPR` 名字放到 ISO 卷。
+- `bootmode livecd` + `vdtype iso/raw` 时，BootUI 固定 helper 文件名为
+  `\EFI\MW\Helper\MBT.HPR`（`MwBootLib.h` 的 `EMBED_HELPER_LIVECD_FILE`，
+  `HelperBoot.c`），并把 `vd.cfg` 写入 helper ESP 的 `/grub/vd.cfg`。
+- 菜单 / `vd.config` 的 `helper` 字段决定**从哪个卷取该 helper**：写了（如
+  `helper "MBT.HPR"`）则从 ISO 所在卷取；不写则从固件自身 ESP 取。LiveCD 路径下
+  文件名被固定为 `MBT.HPR`（字段值不决定文件名）。
+- 2026-12-19 的旧固件曾固定 `MultiOS.HPR`；当前发布模板与固件已统一为 `MBT.HPR`，
+  不再需要改名或写 `helper "MultiOS.HPR"`。
 - 本测试环境实测：**第二块盘的 `vd.config` 未进入 BootUI 菜单**（卷不在 UI 列表，
   `BootUiAddImageEntry` 返回 `volume not in UI list`）；把 ISO 与 helper 放到引导盘
   p2 后菜单正常出现。
@@ -235,7 +241,14 @@ NTFS 数据分区 p2（临时目录中删去 overlay 内 Mint ISO 后换入目�
 
 ## 待办
 
-- Win11 完整安装需要 TPM 2.0（可装 `swtpm` 或用 LabConfig 绕过）；Win10 21H2 已验证进入部署
-- LiveCD helper 文件名等待固件侧默认参数修改（`MBT.HPR` 已按原名装入发布目录）
+（无）
+
+### 已办结（2026-12-21）
+
+- **Win11 完整安装（TPM 2.0）**：物理机 TPM 2.0 环境实测完整安装成功（此前 QEMU
+  无 TPM 停在兼容性检查，属环境门槛）。
+- **LiveCD helper 文件名**：固件 26065 已切换为固定加载 `\EFI\MW\Helper\MBT.HPR`
+  （`MwBootLib.h` 的 `EMBED_HELPER_LIVECD_FILE`），不再需要旧 `MultiOS.HPR` 命名；
+  发布模板 `Support/Release/EFI/MW/Helper/MBT.HPR` 已更新为本轮修复后的签名版。
 
 已完成：`MBT.HPR` 发布签名（8MB 签名包，`tools/build-release.sh`）；wimboot/mountiso 许可证复核（GPLv2+/GPLv3，源码随包）。

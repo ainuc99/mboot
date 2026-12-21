@@ -86,9 +86,10 @@
 | `/mboot/version` | 构建 | 载荷协议版本标记 |
 | `/mboot/tools/` | wimboot、mountiso、`Winpeshl.ini` 等 | Windows 路径组件 |
 
-> 镜像为 GPT 磁盘镜像（与现有 `WIN.HPR` / `MultiOS.HPR` 同形态），命名 `MBT.HPR`；
+> 镜像为 GPT 磁盘镜像（与现有 `WIN.HPR` 等同形态），命名 `MBT.HPR`；
 > `\EFI\MW\Helper\` 支持多个 HPR 并存，由 menu.config 的 `helper` 条目选择启用（缺省按
-> 代码内嵌默认，LiveCD 为 `MultiOS.HPR`），**无需替换现有 HPR**。
+> 代码内嵌默认，LiveCD 为 `MBT.HPR`，26065 起；旧版为 `MultiOS.HPR`），
+> **无需替换现有 HPR**。
 
 ### 2.3 组件职责
 
@@ -154,12 +155,15 @@
 > 单盘布局（helper/ISO 与目标同在 disk 0）会把安装介质自己删掉；Windows 用例应使用
 > **目标盘在前（disk 0）+ helper/ISO 盘在后（disk 1）** 的双盘布局，或使用无
 > `autounattend.xml` 的 ISO。实测 Win11 可正常进入 Setup；LTSC 用例的分区页能看到 ISO
-> 所在分区（`MBOOTDATA`）。Win11 的 TPM 检查属于环境门槛，与 mboot 无关。
+> 所在分区（`MBOOTDATA`）。Win11 的 TPM 检查属于环境门槛，与 mboot 无关（QEMU 无
+> TPM 时停在兼容性检查；2026-12-21 物理机 TPM 2.0 环境完整安装通过）。
 
-> **固件 LiveCD 契约（实测）**：BootUI 对 `bootmode livecd` + `vdtype iso` 固定从
-> **ISO 所在卷**加载 `\EFI\MW\Helper\MultiOS.HPR`（菜单的 `helper` 字段被覆盖），并把
-> `vd.cfg` 写入该 helper ESP 的 `/grub/vd.cfg`。因此不改 BootUI 时，MBT.HPR 必须以
-> `MultiOS.HPR` 名字随 ISO 卷部署；第二块盘的 `vd.config` 不会进入 BootUI 菜单。
+> **固件 LiveCD 契约（2026-12-21 更新，固件 26065）**：BootUI 对 `bootmode livecd` +
+> `vdtype iso/raw` 固定 helper 文件名为 `\EFI\MW\Helper\MBT.HPR`（`MwBootLib.h` 的
+> `EMBED_HELPER_LIVECD_FILE`），并把 `vd.cfg` 写入该 helper ESP 的 `/grub/vd.cfg`；
+> 菜单 `helper` 字段决定**从哪个卷取**（写了则取 ISO 所在卷，不写取固件自身 ESP；
+> 文件名始终固定为 `MBT.HPR`）。2026-12-19 旧固件曾固定 `MultiOS.HPR`，当前已解除；
+> 第二块盘的 `vd.config` 不会进入 BootUI 菜单。
 
 ### 3.3 失败路径
 
@@ -317,7 +321,7 @@ mount 源分区（只读；NTFS 无内核模块且 initrd 带 ntfs-3g 时回退�
   各自选择实现，与 `vd.cfg` 单实例不冲突。
 - **BootUI 零改动（硬约束）**：不改固件代码、不改协议、不改菜单流程；改动全部收敛在
   `MBT.HPR` 内部。
-- **发布**：`MBT.HPR` 投放于 `\EFI\MW\Helper\`，与现有 `WIN.HPR` / `MultiOS.HPR`
+- **发布**：`MBT.HPR` 投放于 `\EFI\MW\Helper\`，与现有 `WIN.HPR` 等 helper
   并存；由 menu.config `helper` 条目选择启用（或代码内嵌默认），无需替换现有 HPR。
   **纳入现有发布签名流程**（签名清单追加 `MBT.HPR`）；SB 不支持见 §1.2，签名仅为与
   发布链保持一致。

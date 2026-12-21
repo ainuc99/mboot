@@ -9,10 +9,10 @@
 | Fedora (云固件 livecd) | Fedora-Workstation-Live-45-1.4.x86_64.iso | `68338c6bfe4f0d64151f2e47efe9f44a8855ad05b460e56b844fb3fa2c9a3beb` | NTFS（引导盘 p2，`MBT.HPR`） | pass | 云固件 BootUI 26065 + 本轮 `MBT.HPR`；`root=live:/dev/loop7`、loop0/loop7 均 RO；默认 Test-media 校验通过；重启 9.9s 回菜单（2026-12-21） |
 | Arch (云固件 livecd) | archlinux-2026.11.01-x86_64.iso | `01bcdcf01af2f7d58f2794899c834770d25c9bfc945bd092b32bb66672a4a216` | NTFS（引导盘 p2，`MBT.HPR`） | pass | 云固件 BootUI 26065 + 本轮 `MBT.HPR`；archiso 原生 `img_dev`/`img_loop` 只读路径（loop1/loop7 均 RO，copytoram）；重启 9.1s 回菜单（2026-12-21） |
 | Ubuntu (云固件 livecd) | ubuntu-26.04.1-desktop-amd64.iso | `601e30fbf5d97759367c632e2c33630665039b7e2158fd068403da3ccf1bda1f` | NTFS（引导盘 p2，`MBT.HPR`） | pass | 云固件 BootUI 26065 + 本轮 `MBT.HPR`；`live-media=/dev/loop7`、loop0/loop7 及 snap loop 均 RO；ntfs-3g 只读兜底；`systemctl reboot -i` 重启回菜单（2026-12-21） |
-| Windows (wimboot) | zh-cn_windows_11_business_editions_version_26h2_x64_dvd_74d48a06.iso | `63fc3d2497f891d64946cb1e9a50c87fe24c605984712391c3441e2f78bc0eb5` | NTFS | boot-to-setup | 无 `autounattend.xml`；双盘（目标盘 disk 0 + helper/ISO disk 1）；TPM 检查阻断继续安装（ISO 可见性由 LTSC 用例分区页证实） |
+| Windows (wimboot) | zh-cn_windows_11_business_editions_version_26h2_x64_dvd_74d48a06.iso | `63fc3d2497f891d64946cb1e9a50c87fe24c605984712391c3441e2f78bc0eb5` | NTFS | pass | 无 `autounattend.xml`；双盘（目标盘 disk 0 + helper/ISO disk 1）；物理机 TPM 2.0 环境完整安装通过（2026-12-21）；QEMU 无 TPM 时仅到 Setup（ISO 可见性由 LTSC 用例分区页证实） |
 | Windows 10 (wimboot) | zh-cn_windows_10_consumer_editions_version_21h2_updated_sep_2022_x64_dvd_7583ae16.iso | `4a04679e31beb16d624216af1fb74ab718590edf4a5591c1f95431e4c47a374a` | NTFS | deploy-started | 无 `autounattend.xml`；双盘；越过分区选择，文件复制到 40% 后手动停止（后续为 Windows 自身安装流程） |
-| Windows 10 (firmware livecd) | 同上 | `4a04679e31beb16d624216af1fb74ab718590edf4a5591c1f95431e4c47a374a` | NTFS（引导盘 p2） | firmware-to-setup | `MWVD-TEST-BASE.img` qcow2 覆盖层；ISO 放 p2 `\ISO`，helper 以 `\EFI\MW\Helper\MultiOS.HPR` 命名；静默 wimboot→语言页（banner/# 均为 0） |
-| Fedora (firmware livecd) | Fedora-Workstation-Live-45-1.4.x86_64.iso | `68338c6bfe4f0d64151f2e47efe9f44a8855ad05b460e56b844fb3fa2c9a3beb` | NTFS（引导盘 p2） | firmware-livecd | vd.config 必须写 `helper "MultiOS.HPR"`（决定 helper 卷），否则固件用 p1 ESP 的原版 helper；写后进入 Fedora Live 桌面 |
+| Windows 10 (firmware livecd) | 同上 | `4a04679e31beb16d624216af1fb74ab718590edf4a5591c1f95431e4c47a374a` | NTFS（引导盘 p2） | firmware-to-setup | `MWVD-TEST-BASE.img` qcow2 覆盖层；ISO 放 p2 `\ISO`，helper 以 `\EFI\MW\Helper\MBT.HPR` 命名（26065 起；2026-12-19 旧固件时为 `MultiOS.HPR`）；静默 wimboot→语言页（banner/# 均为 0） |
+| Fedora (firmware livecd) | Fedora-Workstation-Live-45-1.4.x86_64.iso | `68338c6bfe4f0d64151f2e47efe9f44a8855ad05b460e56b844fb3fa2c9a3beb` | NTFS（引导盘 p2） | firmware-livecd | vd.config 写 `helper "MBT.HPR"`（决定从 ISO 所在卷取 helper；现行固件固定文件名 MBT.HPR）；写后进入 Fedora Live 桌面 |
 
 说明：
 
@@ -22,7 +22,8 @@
   `autounattend.xml` 的 ISO 会 `CLEAN disk 0`，单盘会把 ISO 分区一起删掉。
 - 真实固件（MWVD-TEST）实测：BootUI 只把引导盘的卷加入 UI 列表，第二块盘的
   `vd.config` 不会出现在菜单；ISO 与 helper 需放引导盘数据分区。LiveCD 路径固定加载
-  该卷的 `\EFI\MW\Helper\MultiOS.HPR`（menu 的 `helper` 字段被覆盖）。
+  该卷的 `\EFI\MW\Helper\MBT.HPR`（文件名固定为 MBT.HPR；menu 的 `helper` 字段
+  决定取哪个卷；2026-12-19 旧固件曾固定 `MultiOS.HPR`）。
 - 换 ISO 版本时先更新本表，再跑回归。
 
 ## 回归记录
@@ -43,3 +44,4 @@
 | 2026-12-21 | 云固件环境复核（Fedora 45） | 真实固件 BootUI + `/tmp/MBT-fw-test.HPR`（debug=1）+ NTFS p2 ISO | PASS：`evt=fs type=ntfs3`；loop7 iso9660 RO + loop0 erofs RO；`systemctl reboot` 9.9s 回 BootUI，I/O error=0 |
 | 2026-12-21 | 云固件环境复核（Arch 2026.11.01） | 同环境 + `archlinux-2026.11.01-x86_64.iso` | PASS：`evt=fs type=ntfs3`；archiso 自行只读挂源分区 + ro loop，copytoram 后仅 loop1(squashfs ro)/loop7(ro)；重启 9.1s 回 BootUI，I/O error=0 |
 | 2026-12-21 | 云固件环境复核（Ubuntu 26.04.1） | 同环境 + `ubuntu-26.04.1-desktop-amd64.iso` | PASS：`evt=fs type=ntfs-3g`；`/cdrom`=loop7 iso9660 RO、`/rofs`=loop0 squashfs RO、snap loop 全 RO；`systemctl reboot -i` 回 BootUI，无 loop I/O 错误 |
+| 2026-12-21 | M4 Win11 完整安装 | 物理机（TPM 2.0） | PASS：Win11 完整安装成功（2026-12-21 确认） |

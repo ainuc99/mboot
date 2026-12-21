@@ -19,7 +19,7 @@
 
 - mboot.efi 由 grub2 源码定制构建（grub-mkimage + 自制模块集），不是独立 UEFI 应用；
   放 helper 镜像内作为 EFI 引导文件，镜像命名 **`MBT.HPR`**。`\EFI\MW\Helper\` 支持
-  多个 HPR 并存（现有 `WIN.HPR`、`MultiOS.HPR`），由 menu.config 的 `helper` 条目
+  多个 HPR 并存（现有 `WIN.HPR`、`MBT.HPR` 等），由 menu.config 的 `helper` 条目
   选择启用（或按代码内嵌默认），**无需替换任何现有 HPR**。
 - 定制 grub2 代码分离在 mboot 项目内自行维护（vendored fork），不跟随上游；自制 grub 模块
   承载 ISO/initrd/squashfs 解析与 overlay 构造等能力（细化见下文各节与架构文档）。
